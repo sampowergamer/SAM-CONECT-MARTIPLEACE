@@ -4,7 +4,10 @@ import android.Manifest;
 import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.*;
 import android.view.*;
@@ -16,6 +19,7 @@ import org.json.JSONObject;
 public class MainActivity extends Activity {
   private WebView web;
   private LinearLayout navigation;
+  private LinearLayout toolbar;
   private boolean navigationAdmin;
   private String navigationRoute;
   private LinearLayout root;
@@ -50,7 +54,7 @@ public class MainActivity extends Activity {
   private void launch(){
     if(web!=null){web.removeJavascriptInterface("SamNative");web.destroy();}
     ready=false;root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setFitsSystemWindows(true);root.setBackgroundColor(Color.rgb(21,25,30));
-    LinearLayout toolbar = new LinearLayout(this);
+    toolbar = new LinearLayout(this);
     toolbar.setPadding(dp(15), dp(3), dp(8), dp(3));
     toolbar.setGravity(Gravity.CENTER_VERTICAL);
     TextView brand = label(BuildConfig.IS_ADMIN ? "SAM CONECTA · ADM" : "SAM CONECTA", 14, Color.WHITE);
@@ -67,9 +71,9 @@ public class MainActivity extends Activity {
     root.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(47)));
     web=new WebView(this);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));
     navigation = new LinearLayout(this);
-    navigation.setBackgroundColor(Color.WHITE);
+    navigation.setBackgroundColor(Color.rgb(255,253,249));
     navigation.setElevation(dp(5));
-    root.addView(navigation,new LinearLayout.LayoutParams(-1,dp(64)));
+    root.addView(navigation,new LinearLayout.LayoutParams(-1,dp(62)));
     renderNavigation(BuildConfig.IS_ADMIN,BuildConfig.IS_ADMIN ? "central" : "explorar");
     setContentView(root);
     WebView.setWebContentsDebuggingEnabled(false);WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(true);s.setGeolocationEnabled(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setMediaPlaybackRequiresUserGesture(true);s.setJavaScriptCanOpenWindowsAutomatically(false);CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
@@ -94,34 +98,51 @@ public class MainActivity extends Activity {
     navigationRoute = route;
     navigation.removeAllViews();
     if (admin) {
-      addTab("central", "Painel", android.R.drawable.ic_menu_view);
-      addTab("catalogo", "Catálogo", android.R.drawable.ic_menu_agenda);
-      addTab("pedidos-adm", "Pedidos", android.R.drawable.ic_menu_recent_history);
+      addTab("central", "Painel", R.drawable.ic_store_home);
+      addTab("catalogo", "Catálogo", R.drawable.ic_store_catalog);
+      addTab("pedidos-adm", "Pedidos", R.drawable.ic_store_bag);
     } else {
-      addTab("explorar", "Início", android.R.drawable.ic_menu_compass);
-      addTab("vendas", "Vender", android.R.drawable.ic_menu_add);
-      addTab("pedidos", "Pedidos", android.R.drawable.ic_menu_recent_history);
-      addTab("perfil", "Perfil", android.R.drawable.ic_menu_myplaces);
+      addTab("explorar", "Início", R.drawable.ic_store_home);
+      addTab("vendas", "Vender", R.drawable.ic_store_add);
+      addTab("pedidos", "Pedidos", R.drawable.ic_store_bag);
+      addTab("perfil", "Perfil", R.drawable.ic_store_profile);
     }
-    addTab("more", "Mais", android.R.drawable.ic_menu_more);
+    addTab("more", "Mais", R.drawable.ic_store_more);
   }
 
   private void addTab(String route, String title, int image) {
     boolean selected = route.equals(navigationRoute);
-    int color = selected ? Color.rgb(145,54,38) : Color.rgb(83,70,65);
+    int color = selected ? Color.rgb(145,54,38) : Color.rgb(91,70,62);
     LinearLayout tab = new LinearLayout(this);
     tab.setOrientation(LinearLayout.VERTICAL);
     tab.setGravity(Gravity.CENTER);
     tab.setContentDescription(title);
     tab.setSelected(selected);
     tab.setFocusable(true);
-    if (selected) tab.setBackgroundColor(Color.rgb(252,235,229));
+    tab.setForeground(new RippleDrawable(ColorStateList.valueOf(0x24913626),null,null));
+
+    FrameLayout indicator = new FrameLayout(this);
+    if (selected) {
+      GradientDrawable active = new GradientDrawable();
+      active.setColor(Color.rgb(249,230,223));
+      active.setCornerRadius(dp(15));
+      indicator.setBackground(active);
+    }
     ImageView icon = new ImageView(this);
     icon.setImageResource(image);
     icon.setColorFilter(color);
-    tab.addView(icon,new LinearLayout.LayoutParams(dp(22),dp(22)));
+    icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    indicator.addView(icon,new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER));
+    tab.addView(indicator,new LinearLayout.LayoutParams(dp(49),dp(29)));
+
     TextView caption = label(title,11,color);
-    tab.addView(caption);
+    caption.setGravity(Gravity.CENTER);
+    caption.setSingleLine(true);
+    caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    if (selected) caption.setTypeface(null,android.graphics.Typeface.BOLD);
+    LinearLayout.LayoutParams captionLayout = new LinearLayout.LayoutParams(-1,-2);
+    captionLayout.topMargin = dp(2);
+    tab.addView(caption,captionLayout);
     navigation.addView(tab,new LinearLayout.LayoutParams(0,-1,1));
     tab.setOnClickListener(view -> {
       if (web.getUrl()==null || !own(Uri.parse(web.getUrl()))) return;
@@ -135,6 +156,14 @@ public class MainActivity extends Activity {
   }
 
   private class Bridge {
+    @JavascriptInterface public void syncMarketLayout(boolean storefront) {
+      runOnUiThread(() -> {
+        if (web.getUrl()!=null && own(Uri.parse(web.getUrl()))) {
+          toolbar.setVisibility(storefront ? View.GONE : View.VISIBLE);
+        }
+      });
+    }
+
     @JavascriptInterface public void syncNavigation(boolean admin,String route) {
       runOnUiThread(() -> {
         if (web.getUrl()!=null && own(Uri.parse(web.getUrl()))) renderNavigation(admin,route);

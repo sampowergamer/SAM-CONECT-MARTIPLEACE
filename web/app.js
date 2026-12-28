@@ -1,5 +1,9 @@
 import {initializeApp} from 'firebase/app';
 import {getAuth,onAuthStateChanged,signInWithPopup,GoogleAuthProvider,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendPasswordResetEmail,sendEmailVerification,signOut,signInWithCustomToken} from 'firebase/auth';
+import {
+  productPhotos, productRoute, productIdFromRoute, storefrontHeader, storefrontHome,
+  storefrontProduct, storefrontProfile, storefrontResults
+} from './storefront.js';
 import {esc,money,date,pct,cents,decimal,icon,badge,empty,button,field,area,select,check,title} from './ui.js';
 
 const app=document.querySelector('#app'),modal=document.querySelector('#modal');
@@ -10,6 +14,8 @@ const checked=(f,n)=>f.elements[n]?.checked===true;
 const val=(f,n)=>f.elements[n]?.value||'';
 const admin=()=>state.user?.isAdmin&&state.mode==='admin';
 const owner=()=>state.user?.isOwner;
+const initialsFor=user=>((user?.fullName||'Minha Conta').trim()||'Minha Conta').split(/\s+/).slice(0,2).map(word=>word[0]).join('').toUpperCase();
+const filters={query:'',category:'',order:'recent'};
 const productBadge=s=>s==='pending'?'<span class="status warn">Aguardando aprovação</span>':badge(s);
 const link=(label,route)=>`<a class="button secondary" href="#${route}">${label}</a>`;
 const toast=(message,error=false)=>{const el=document.createElement('div');el.className='toast'+(error?' error':'');el.textContent=message;document.querySelector('#toasts').append(el);setTimeout(()=>el.remove(),8500);};
@@ -28,34 +34,89 @@ function bottomNavigation(route,isAdmin){
     : [['explorar','Início','home'],['vendas','Vender','plus'],['pedidos','Pedidos','bag'],['perfil','Perfil','person']];
   return `<nav class="bottom-nav" aria-label="Navegação principal">${tabs.map(([id,label,symbol])=>
     `<a href="#${id}" ${route===id?'aria-current="page"':''}>${icon(symbol)}<span>${label}</span></a>`
-  ).join('')}<button type="button" data-action="menu">${icon('menu')}<span>Mais</span></button></nav>`;
+  ).join('')}<button type="button" data-action="menu" aria-controls="main-menu" aria-expanded="false">${icon('more')}<span>Mais</span></button></nav>`;
 }
 function chrome(){
-  const menu=admin()?[['central','Visão geral','home'],['catalogo','Catálogo','grid'],['pedidos-adm','Pedidos','bag'],...(owner()?[['pessoas','Pessoas','users'],['repasses','Comissões','wallet']]:[]),['novidades-adm','Novidades','news'],...(owner()?[['projetos-adm','Projetos','building'],['integracoes','Integrações','plug'],['configuracoes','Configurações','settings'],['historico','Histórico','history']]:[])]:[['explorar','Explorar','grid'],['pedidos','Meus pedidos','bag'],['vendas','Quero vender','package'],['afiliados','Quero indicar','users'],...(state.cfg.projectsEnabled?[['projetos','Projetos','building']]:[]),['novidades','Novidades','news'],['perfil','Meu perfil','person']];
-  const route=location.hash.slice(1)||'explorar',u=state.user,initials=(u?.fullName||u?.email||'SC').split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();
-  app.innerHTML=`<aside class="sidebar"><a class="brand" href="#${admin()?'central':'explorar'}"><img src="/logo.svg" alt=""><div><strong>${esc(state.cfg.brand||'SAM CONECTA')}</strong><small>${admin()?'Central de administração':'Produtos, pessoas e oportunidades'}</small></div></a><div class="nav-label">${admin()?'ADMINISTRAÇÃO':'MINHA PLATAFORMA'}</div><nav class="nav">${menu.map(([r,label,i])=>`<a href="#${r}" class="${route===r?'active':''}">${icon(i)}${label}</a>`).join('')}</nav>${owner()&&admin()?`<div class="sidebar-footer"><div class="server-badge"><span class="dot ${state.configured?'ok':''}"></span>${state.configured?'Central configurada':'Aguardando configuração'}</div><small>Versão 0.1.0 · revisão ${Number(state.cfg.revision||0)}</small><div class="gap-top"><a href="#implantacao">Ajuda e implantação</a></div></div>` : ''}</aside><div class="nav-backdrop" data-action="menu"></div><div class="shell"><header class="topbar"><button class="icon-btn mobile-menu" data-action="menu" aria-label="Abrir menu">${icon('menu')}</button><div class="breadcrumb">${admin()?'Administração':'Marketplace'}<strong>${esc(menu.find(x=>x[0]===route)?.[1]||'Sua central')}</strong></div><div class="top-actions"><span class="central-chip">${admin()?'Controle compartilhado':'Sua rede de negócios'}</span>${u?.isAdmin?button(admin()?'Área do usuário':'Abrir ADM','switch-mode','secondary small'):''}${u?`<button class="icon-btn" data-action="notifications" aria-label="Notificações">${icon('bell')}<span id="unread" class="counter hidden">0</span></button><div class="avatar">${esc(initials)}</div><div class="account">${esc((u.fullName||'Minha conta').split(' ').slice(0,2).join(' '))}<small>${u.isOwner?'Proprietário':u.isAdmin?'Administrador':'Minha conta'}</small></div><button class="icon-btn" data-action="logout" aria-label="Sair da conta">${icon('logout')}</button>`:state.configured?button('Entrar','login','dark'):''}</div></header><main class="content" id="content"></main></div>`;
-  app.insertAdjacentHTML('beforeend',bottomNavigation(route,admin()));
-  const nativeNavigation=typeof window.SamNative?.syncNavigation==='function';
-  if(nativeNavigation){
+  const isAdmin=Boolean(admin()),user=state.user;
+  const route=location.hash.slice(1)||'explorar';
+  const activeRoute=productIdFromRoute(route)?'explorar':route;
+  const menu=isAdmin
+    ? [['central','Visão geral','home'],['catalogo','Catálogo','grid'],['pedidos-adm','Pedidos','bag'],
+      ...(owner()?[['pessoas','Pessoas','users'],['repasses','Comissões','wallet']]:[]),['novidades-adm','Novidades','news'],
+      ...(owner()?[['projetos-adm','Projetos','building'],['integracoes','Integrações','plug'],['configuracoes','Configurações','settings'],['historico','Histórico','history']]:[])]
+    : [['explorar','Vitrine','home'],['pedidos','Meus pedidos','bag'],['vendas','Quero vender','package'],
+      ['afiliados','Quero indicar','users'],...(state.cfg.projectsEnabled?[['projetos','Projetos','building']]:[]),
+      ['novidades','Novidades','news'],['perfil','Meu perfil','person']];
+  const topbar=isAdmin
+    ? `<header class="topbar">
+        <button class="icon-btn mobile-menu" data-action="menu" aria-label="Abrir menu" aria-controls="main-menu" aria-expanded="false">${icon('menu')}</button>
+        <div class="breadcrumb">Administração<strong>${esc(menu.find(item=>item[0]===route)?.[1]||'Sua central')}</strong></div>
+        <div class="top-actions">
+          <span class="central-chip">Controle compartilhado</span>
+          ${button('Área do usuário','switch-mode','secondary small')}
+          <button class="icon-btn" data-action="notifications" aria-label="Notificações">${icon('bell')}<span id="unread" class="counter hidden">0</span></button>
+          <div class="avatar">${esc(initialsFor(user))}</div>
+          <div class="account">${esc((user.fullName||'Minha conta').split(' ').slice(0,2).join(' '))}<small>${owner()?'Proprietário':'Administrador'}</small></div>
+          <button class="icon-btn" data-action="logout" aria-label="Sair da conta">${icon('logout')}</button>
+        </div>
+      </header>`
+    : storefrontHeader({brand:state.cfg.brand,configured:state.configured,user,initials:initialsFor(user)});
+  app.classList.toggle('marketplace-view',!isAdmin);
+  app.innerHTML=`
+    <aside id="main-menu" class="sidebar">
+      <a class="brand" href="#${isAdmin?'central':'explorar'}"><img src="/logo.svg" alt=""><div><strong>${esc(state.cfg.brand||'SAM CONECTA')}</strong><small>${isAdmin?'Central de administração':'Marketplace'}</small></div></a>
+      <div class="nav-label">${isAdmin?'ADMINISTRAÇÃO':'MINHA CONTA'}</div>
+      <nav class="nav" aria-label="Outras páginas">${menu.map(([id,label,symbol])=>`<a href="#${id}" class="${activeRoute===id?'active':''}">${icon(symbol)}${label}</a>`).join('')}</nav>
+      ${isAdmin&&owner()?`<div class="sidebar-footer"><div class="server-badge"><span class="dot ${state.configured?'ok':''}"></span>${state.configured?'Central configurada':'Aguardando configuração'}</div><small>Versão 0.1.0 · revisão ${Number(state.cfg.revision||0)}</small><div class="gap-top"><a href="#implantacao">Ajuda e implantação</a></div></div>`:''}
+      ${!isAdmin&&(isNative()||user)?`<div class="sidebar-footer row">${isNative()?button('Atualizar página','reload','secondary small'):''}${user?button('Sair da conta','logout','secondary small'):''}</div>`:''}
+    </aside>
+    <div class="nav-backdrop" data-action="menu"></div>
+    <div class="shell">${topbar}<main class="content ${isAdmin?'':'market-content'}" id="content"></main></div>
+    ${bottomNavigation(activeRoute,isAdmin)}`;
+  const bridge=window.SamNative;
+  if(typeof bridge?.syncNavigation==='function'){
     document.documentElement.classList.add('native-navigation');
-    window.SamNative.syncNavigation(Boolean(admin()),route);
+    bridge.syncNavigation(isAdmin,activeRoute);
+    if(typeof bridge.syncMarketLayout==='function')bridge.syncMarketLayout(!isAdmin);
   }
   updateUnread();
 }
+
+function toggleMenu(open){
+  const sidebar=document.querySelector('.sidebar');
+  if(!sidebar)return;
+  const shouldOpen=open??!sidebar.classList.contains('open');
+  sidebar.classList.toggle('open',shouldOpen);
+  document.querySelector('.nav-backdrop')?.classList.toggle('open',shouldOpen);
+  for(const trigger of document.querySelectorAll('[aria-controls="main-menu"]'))trigger.setAttribute('aria-expanded',String(shouldOpen));
+}
 const noLogin=()=>empty('Entre para continuar','Use sua conta para acompanhar pedidos, vender produtos e indicar para sua rede.',button('Entrar ou cadastrar','login'),'person');
 async function route(){
-  const epoch=++state.epoch,r=location.hash.slice(1)||'explorar';chrome();const root=document.querySelector('#content');root.innerHTML='<div class="loading"><span class="spinner"></span>Carregando a central…</div>';
+  const epoch=++state.epoch,r=location.hash.slice(1)||'explorar';
+  const linkedProduct=productIdFromRoute(r);
+  chrome();const root=document.querySelector('#content');root.innerHTML='<div class="loading"><span class="spinner"></span>Carregando a central…</div>';
   if(adminApp()&&state.user&&!state.user.isAdmin){root.innerHTML=empty('Conta sem acesso administrativo','Entre com a conta proprietária ou uma conta autorizada.',button('Trocar conta','logout'),'shield');return;}
   if(!state.configured){root.innerHTML=empty('Plataforma indisponível','Tente novamente em instantes.',button('Atualizar','refresh'),'info');return;}
   if(state.cfg.maintenance&&!state.user?.isAdmin&&r!=='perfil'){root.innerHTML=empty('Plataforma em manutenção','A administração está atualizando a central. Volte em breve.','','settings');return;}
   try{
     let html='';
-    if(['explorar','catalogo'].includes(r))html=await catalogPage(r==='catalogo');
+    if(r==='explorar')html=await catalogPage();
+    else if(r==='catalogo')html=await catalogPage(true);
+    else if(linkedProduct){
+      const product=await api('/catalog/'+linkedProduct,{anonymous:true}).catch(error=>{
+        if(error.code==='NOT_FOUND')return null;
+        throw error;
+      });
+      if(epoch!==state.epoch)return;
+      state.data.currentProduct=product;
+      html=product?storefrontProduct(product,state.cfg.affiliatesEnabled)
+        : empty('Anúncio indisponível','Explore os anúncios publicados no marketplace.',link('Voltar à vitrine','explorar'));
+    }
     else if(r==='central'&&admin())html=await dashboard();
     else if(r==='implantacao'&&owner()&&admin())html=title('Como colocar sua central no ar','A configuração inicial conecta os aplicativos à sua plataforma.')+setupPage();
     else if(r==='implantacao')html=empty('Página indisponível','Volte ao catálogo para continuar.',link('Explorar produtos','explorar'),'info');
     else if(!state.user)html=noLogin();
-    else if(r==='perfil')html=profilePage();
+    else if(r==='perfil')html=storefrontProfile(state.user,state.cfg,initialsFor(state.user));
     else if(r==='vendas')html=await salesPage();
     else if(r==='afiliados')html=await affiliatePage();
     else if(r==='pedidos'||r==='pedidos-adm'&&admin())html=await ordersPage(r==='pedidos-adm');
@@ -68,14 +129,19 @@ async function route(){
     else if(r==='historico'&&owner()&&admin())html=await auditPage();
     else html=empty('Página indisponível','Escolha uma opção no menu para continuar.',link('Explorar produtos','explorar'),'info');
     if(epoch!==state.epoch)return;root.innerHTML=html;
-    const productId=new URLSearchParams(location.search).get('product');if(productId&&r==='explorar'&&!state.openedProduct){state.openedProduct=true;const p=state.data.catalog?.find(p=>p.id===productId);if(p)productDetail(p);}
   }catch(e){if(epoch===state.epoch)root.innerHTML=title('Não foi possível carregar','Confira a conexão com a sua central.')+empty('Operação indisponível',e.message,button('Tentar novamente','refresh'),'info');}
 }
 function setupPage(){return `<div class="grid two"><section class="panel"><div class="panel-head"><h2>Configuração inicial</h2>${badge('draft')}</div><ol class="checklist"><li>Envie a pasta do projeto ao GitHub e importe o repositório na Netlify.</li><li>Crie um projeto Firebase exclusivo e ative Authentication, Google, e-mail/senha e Firestore.</li><li>Preencha as variáveis de <code>.env.example</code> na Netlify e publique novamente.</li><li>Entre com o e-mail proprietário verificado para abrir o ADM.</li><li>Publique seus termos e sua privacidade em Configurações.</li><li>Cadastre o Mercado Pago em Integrações, teste e homologue uma compra.</li><li>Nos APKs, informe a mesma URL HTTPS publicada.</li></ol><p class="setup-footer">O ZIP inclui o guia completo para Firebase, GitHub, Netlify, Mercado Pago e Android.</p></section><section class="panel"><h2>Uma regra para todos os canais</h2><p>O servidor valida cada operação. O painel web e o ADM do celular consultam essa mesma regra, e o usuário recebe o resultado autorizado.</p><div class="callout"><h3>Conexão verificada por capacidade</h3><p>O teste informa se a API respondeu, autenticou e quais operações foram verificadas. Uma resposta positiva de login não comprova um pagamento completo.</p></div><div class="callout"><h3>Novos serviços por conectores</h3><p>Firebase e Mercado Pago estão implementados nesta versão. Outros bancos e pagamentos precisam de adaptadores. Uma troca de banco também precisa levar os dados existentes.</p></div><div class="callout"><h3>Aplicativos ligados à central</h3><p>As configurações são atualizadas a cada 20 segundos com a tela aberta. Cada comando também é conferido pelo servidor, mesmo se a tela ainda estiver desatualizada.</p></div></section></div>`;}
 async function catalogPage(moderation=false){
   if(moderation&&!admin())throw new Error('Entre como administrador.');
   const products=await collection(moderation?'/admin/products':'/catalog');state.data.catalog=products;
-  return title(moderation?'Seu catálogo':'Encontre sua próxima oportunidade',moderation?'Revise produtos e controle a publicação na rede.':'Produtos da comunidade, organizados para você comprar e indicar.',state.user?button('Adicionar produto','new-product'):button('Começar a vender','login')) + `<div class="catalog-tools"><div class="search">${icon('search')}<input class="input" id="product-search" placeholder="Buscar por produto ou descrição" aria-label="Buscar produtos"></div><select class="filter" id="category-filter" aria-label="Categoria"><option value="">Todas as categorias</option>${state.cfg.categories.map(c=>`<option>${esc(c)}</option>`).join('')}</select><span class="tag">${products.length} produtos carregados</span></div><div id="product-results">${productCards(products,moderation)}</div>`;
+  if(!moderation){
+    const categories=state.cfg.categories;
+    if(!categories.includes(filters.category))filters.category='';
+    return storefrontHome(products,{categories,filters,affiliatesEnabled:state.cfg.affiliatesEnabled,user:state.user});
+  }
+  return title('Seu catálogo','Revise produtos e controle a publicação na rede.',button('Adicionar produto','new-product'))
+    + `<div class="catalog-tools"><div class="search">${icon('search')}<input class="input" id="product-search" placeholder="Buscar por produto ou descrição" aria-label="Buscar produtos"></div><select class="filter" id="category-filter" aria-label="Categoria"><option value="">Todas as categorias</option>${state.cfg.categories.map(c=>`<option>${esc(c)}</option>`).join('')}</select><span class="tag">${products.length} produtos carregados</span></div><div id="product-results">${productCards(products,true)}</div>`;
 }
 function productCards(products,moderation=false){return products.length?`<div class="product-grid">${products.map(p=>`<article class="product-card">${p.image?`<img class="product-image" src="${esc(p.image)}" alt="${esc(p.title)}" loading="lazy">`:`<div class="product-image placeholder">${icon(p.category==='Imóveis'?'building':'package')}</div>`}<div class="product-body"><div class="row"><span class="product-category">${esc(p.category)}</span>${moderation?productBadge(p.status):''}</div><h3>${esc(p.title)}</h3><div class="product-price">${money(p.priceCents)}</div><div class="affiliate-tag">${p.affiliateBp&&state.cfg.affiliatesEnabled?`${icon('users')} Comissão de ${pct(p.affiliateBp)} por venda confirmada`:p.saleMode==='manual'?'Negociação acompanhada pela equipe':'Compra com checkout Mercado Pago'}</div><div class="row"><button class="button secondary small" data-action="product" data-id="${esc(p.id)}">Ver detalhes</button>${moderation?`<button class="button small" data-action="moderate" data-id="${esc(p.id)}">Gerenciar</button>`:`<button class="button small" data-action="buy" data-id="${esc(p.id)}" ${!p.stock?'disabled':''}>${p.stock?p.saleMode==='manual'?'Tenho interesse':'Comprar':'Indisponível'}</button>`}</div></div></article>`).join('')}</div>`:empty('Seu catálogo está começando','Os produtos publicados aparecerão aqui, com categoria, preço e comissão.',state.user?button('Cadastrar meu primeiro produto','new-product'):button('Quero participar','login'));}
 function productDetail(p){dialog(p.title,`${productPhotos(p).length?`<div class="product-gallery">${productPhotos(p).map((url,index)=>`<img class="detail-image" src="${esc(url)}" alt="Foto ${index+1} de ${esc(p.title)}" loading="lazy">`).join('')}</div>`:''}<p class="gap-top">${esc(p.category)} · ${p.saleMode==='manual'?'Negociação assistida':'Pagamento online'}</p><div class="product-price">${money(p.priceCents)}</div><div class="description">${esc(p.description)}</div><p class="gap-top">Comissão de indicação: ${pct(p.affiliateBp)}. Disponibilidade: ${Number(p.stock)} unidade(s).</p><div class="dialog-actions">${state.cfg.affiliatesEnabled&&p.affiliateBp>0?`<button class="button secondary" data-action="affiliate-link" data-id="${esc(p.id)}">Obter link de indicação</button>`:''}<button class="button" data-action="buy" data-id="${esc(p.id)}" ${!p.stock?'disabled':''}>${p.saleMode==='manual'?'Solicitar atendimento':'Comprar com Mercado Pago'}</button></div>`);}
@@ -84,10 +150,8 @@ async function dashboard(){
   const paid=orders.filter(o=>['paid','partially_refunded'].includes(o.paymentStatus));const fee=paid.reduce((s,o)=>s+(o.recognizedFeeCents||0),0);
   return title('Tudo conectado. Você no controle.','Acompanhe a operação compartilhada pelo painel web e pelo ADM do celular.',owner()?link('Gerenciar integrações','integracoes'):link('Ver pedidos','pedidos-adm'))+`<div class="grid four"><div class="panel metric"><div class="label">Vendas confirmadas ${icon('bag')}</div><div class="value">${paid.length}</div><div class="note">Entre os pedidos carregados</div></div><div class="panel metric"><div class="label">Receita bruta da taxa ${icon('wallet')}</div><div class="value">${money(fee)}</div><div class="note">Antes das tarifas do provedor</div></div><div class="panel metric"><div class="label">Atendimentos pendentes ${icon('bell')}</div><div class="value">${orders.filter(o=>o.paymentStatus==='manual_review'||o.checkoutError||o.needsAttention).length}</div><div class="note">Negociações e revisões</div></div><div class="panel metric"><div class="label">Produtos na rede ${icon('package')}</div><div class="value">${products.length}</div><div class="note">${products.filter(p=>p.status==='pending').length} aguardando aprovação</div></div></div><div class="grid two gap-top"><section class="panel"><div class="panel-head"><h2>Operação da central</h2><span class="status good">Revisão ${state.cfg.revision}</span></div><div class="activity-item"><div class="activity-icon">${icon('monitor')}</div><div><strong>Painel web principal</strong><p>Configurações, integrações, taxas e histórico.</p></div></div><div class="activity-item"><div class="activity-icon">${icon('phone')}</div><div><strong>ADM no celular</strong><p>As operações passam pelo mesmo servidor e usam as regras atuais.</p></div></div><div class="activity-item"><div class="activity-icon">${icon('users')}</div><div><strong>Área do usuário</strong><p>${users.length} contas carregadas · ${state.cfg.marketplaceEnabled?'Catálogo habilitado':'Catálogo pausado'}.</p></div></div></section><section class="panel"><h2>Próximos atendimentos</h2>${orders.filter(o=>o.paymentStatus==='manual_review').slice(0,4).map(o=>`<div class="activity-item"><div class="activity-icon">${icon('bag')}</div><div><strong>${esc(o.productTitle)}</strong><p>${money(o.totalCents)} · Atendimento humano</p><button class="button secondary small" data-action="order" data-id="${esc(o.id)}">Abrir pedido</button></div></div>`).join('')||'<p>Nenhuma negociação assistida pendente nos registros carregados.</p>'}</section></div><section class="panel gap-top"><div class="panel-head"><h2>Pedidos recentes</h2>${link('Ver todos','pedidos-adm')}</div>${ordersTable([...orders].sort((a,b)=>String(b.createdAt).localeCompare(a.createdAt)).slice(0,5))}</section><p class="footer-note">Totais calculados sobre até 1.000 registros carregados. Comissões de afiliados são separadas da receita da plataforma.</p>`;
 }
-function profilePage(){const u=state.user,c=state.cfg;return title('Seu perfil','Complete os dados para vender, comprar e indicar com sua conta.')+(!u.emailVerified?`<div class="strip">Confirme seu e-mail para comprar. ${button('Enviar confirmação','verify-email','secondary small')}</div>`:'')+`<section class="panel"><form data-form="profile" data-terms-version="${esc(c.termsVersion)}"><div class="form-grid">${field('Nome completo / razão social','fullName',u.fullName,'text','required maxlength="120" autocomplete="name"')}${field('CPF ou CNPJ','documentNumber',u.documentNumber,'text','required maxlength="22" autocomplete="off"')}${field('Telefone com DDD','phone',u.phone,'tel','required autocomplete="tel"')}${field('E-mail da conta','email',u.email,'email','disabled')}<div class="wide">${area('Endereço completo','address',u.address,'required maxlength="500" autocomplete="street-address"')}</div></div>${check('Quero vender meus produtos','seller',u.seller)}${check('Quero indicar produtos e receber comissões','affiliate',u.affiliate)}<hr><h3>Termos de uso · ${esc(c.termsVersion)}</h3><div class="terms">${esc(c.termsText||'A administração ainda precisa publicar os termos.')}</div><h3>Privacidade</h3><div class="terms">${esc(c.privacyText||'A administração ainda precisa publicar a política de privacidade.')}</div>${check('Li e aceito os termos de uso e a política de privacidade desta versão.','acceptTerms',false)}<p class="footer-note">O cadastro registra os dados informados. O preenchimento do CPF/CNPJ não comprova a identidade.</p><div class="dialog-actions"><button class="button" type="submit" ${!c.termsText||!c.privacyText?'disabled':''}>Salvar meu perfil</button></div></form></section>`;}
 async function salesPage(){const products=await collection('/products/mine');state.data.mine=products;return title('Venda para a sua rede','Cadastre seus produtos. A administração aprova a publicação.',button('Novo produto','new-product'))+(!state.user.completed?`<div class="strip">Complete o cadastro antes de cadastrar um produto. ${link('Completar perfil','perfil')}</div>`:'')+`<section class="panel"><div class="panel-head"><div><h2>Recebimentos com Mercado Pago</h2><p>${owner()?'Suas vendas usam a conta configurada em Integrações.':state.sellerConnected?'Sua conta Mercado Pago já está vinculada.':'Vincule a sua conta Mercado Pago para receber vendas online.'}</p></div>${owner()?'':state.sellerConnected?'<span class="status good">Conta vinculada</span>':'<span class="status warn">Vinculação pendente</span>'}</div><div class="row">${!owner()&&!state.sellerConnected?button('Vincular Mercado Pago','seller-connect','secondary'):''}<small>Taxa da plataforma: ${pct(state.cfg.platformFeeBp)}. A comissão do afiliado é definida por produto.</small></div></section><section class="panel gap-top"><div class="panel-head"><h2>Meus produtos</h2><span class="tag">${products.length} carregados</span></div>${products.length?`<div class="table-wrap"><table><thead><tr><th>Produto</th><th>Valor</th><th>Comissão</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${products.map(p=>`<tr><td><strong>${esc(p.title)}</strong><small>${esc(p.category)}</small></td><td>${money(p.priceCents)}</td><td>${pct(p.affiliateBp)}</td><td>${productBadge(p.status)}</td><td><button class="button secondary small" data-action="edit-product" data-id="${esc(p.id)}">Editar</button></td></tr>`).join('')}</tbody></table></div>`:empty('Seu primeiro produto começa aqui','Adicione imagem, descrição, preço e a comissão para quem indicar.',button('Cadastrar produto','new-product'))}</section>`;}
 const selectedPhotos = new WeakMap();
-const productPhotos = product => product.images?.length ? product.images : product.image ? [product.image] : [];
 const formatPrice = new Intl.NumberFormat('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 function productForm(p={}){
   const photos=productPhotos(p);
@@ -209,15 +273,36 @@ async function loadMe(){const data=await api('/me');state.user=data.user;state.c
 function updateUnread(){const last=Number(localStorage.getItem('sam.read.'+(state.user?.uid||''))||0),count=state.notifications.filter(n=>Date.parse(n.createdAt)>last).length,node=document.querySelector('#unread');if(node){node.textContent=count>99?'99+':count;node.classList.toggle('hidden',!count);}}
 async function poll(){if(!state.user||document.hidden)return;try{const before=state.cfg.revision;await loadMe();if(state.cfg.revision!==before){toast('As configurações da central foram atualizadas.');const revisionNode=document.querySelector('.sidebar-footer small');if(revisionNode)revisionNode.textContent=`Versão 0.1.0 · revisão ${state.cfg.revision}`;if(!['configuracoes','perfil'].includes(location.hash.slice(1)))await route();}const r=await api('/notifications');const old=new Set(state.notifications.map(n=>n.id));if(state.notificationInitialized&&isNative())for(const n of r.items.filter(n=>!old.has(n.id)).slice(0,3))window.SamNative.notify(n.title,n.message,n.id);state.notifications=r.items;state.notificationInitialized=true;updateUnread();}catch(e){if(['SUSPENDED','INVALID_SESSION'].includes(e.code)){toast(e.message,true);await signOut(state.auth);}}}
 function nativeExternal(url){if(isNative())window.SamNative.openExternal(url);else location.assign(url);}
-async function buy(pid){if(!state.user){loginForm();return;}const p=[...(state.data.catalog||[]),...(state.data.mine||[])].find(p=>p.id===pid);if(!p)throw new Error('Atualize o catálogo e tente novamente.');state.data.buyProduct=p;dialog(p.saleMode==='manual'?'Solicitar atendimento':'Confirmar pedido',`<h3>${esc(p.title)}</h3><div class="product-price">${money(p.priceCents)}</div><p>${p.saleMode==='manual'?'Ao confirmar, a administração e o vendedor serão avisados para acompanhar a negociação.':'Você será enviado ao checkout do Mercado Pago. A confirmação do pagamento volta para a central e para o aplicativo.'}</p><form data-form="buy" data-id="${esc(pid)}" data-key="${crypto.randomUUID().replace(/-/g,'')}"><div class="dialog-actions"><button class="button" type="submit">${p.saleMode==='manual'?'Solicitar atendimento':'Continuar para o pagamento'}</button></div></form>`);}
-function findProduct(pid){return [...(state.data.catalog||[]),...(state.data.mine||[])].find(p=>p.id===pid);}
+async function buy(pid){if(!state.user){loginForm();return;}
+  if(!state.user.completed||state.user.consent?.version!==state.cfg.termsVersion){location.hash='perfil';toast('Complete seu cadastro e aceite os termos para continuar.');return;}const p=findProduct(pid);if(!p)throw new Error('Atualize o catálogo e tente novamente.');state.data.buyProduct=p;dialog(p.saleMode==='manual'?'Solicitar atendimento':'Confirmar pedido',`<h3>${esc(p.title)}</h3><div class="product-price">${money(p.priceCents)}</div><p>${p.saleMode==='manual'?'Ao confirmar, a administração e o vendedor serão avisados para acompanhar a negociação.':'Você será enviado ao checkout do Mercado Pago. A confirmação do pagamento volta para a central e para o aplicativo.'}</p><form data-form="buy" data-id="${esc(pid)}" data-key="${crypto.randomUUID().replace(/-/g,'')}"><div class="dialog-actions"><button class="button" type="submit">${p.saleMode==='manual'?'Solicitar atendimento':'Continuar para o pagamento'}</button></div></form>`);}
+function findProduct(pid){
+  if(state.data.currentProduct?.id===pid&&productIdFromRoute(location.hash.slice(1))===pid)return state.data.currentProduct;
+  return [...(state.data.catalog||[]),...(state.data.mine||[])].find(product=>product.id===pid);
+}
 
 document.addEventListener('click',async event=>{
+  if(event.target.closest('.sidebar.open a'))toggleMenu(false);
   const el=event.target.closest('[data-action]');if(!el)return;const a=el.dataset.action,id=el.dataset.id;event.preventDefault();
   try{
     if(a==='close-modal')modal.close();
-    else if(a==='menu'){document.querySelector('.sidebar').classList.toggle('open');document.querySelector('.nav-backdrop').classList.toggle('open');}
+    else if(a==='menu')toggleMenu();
+    else if(a==='store-results')showStoreResults();
+    else if(a==='store-category'){
+      filters.category=id===filters.category?'':id;
+      renderStoreResults();
+    }
+    else if(a==='clear-store-filters'){
+      filters.query='';
+      filters.category='';
+      document.querySelector('#store-query').value='';
+      renderStoreResults();
+    }
+    else if(a==='view-store-photo'){
+      const track=document.querySelector('.store-gallery-track');
+      track.scrollTo({left:Number(id)*track.clientWidth,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+    }
     else if(a==='refresh')await route();
+    else if(a==='reload')location.reload();
     else if(a==='login'||a==='signup'){if(!state.configured){toast('Configure o Firebase antes de abrir contas.');return;}loginForm(a==='signup');}
     else if(a==='forgot'){dialog('Recuperar acesso',`<form data-form="forgot">${field('Seu e-mail','email','','email','required autocomplete="email"')}<button type="submit" class="button full">Enviar instruções</button></form>`);}
     else if(a==='google'){if(isNative())window.SamNative.openAuthentication();else await signInWithPopup(state.auth,new GoogleAuthProvider());}
@@ -230,7 +315,7 @@ document.addEventListener('click',async event=>{
     else if(a==='buy')await buy(id);
     else if(a==='affiliate-link'){
       if(!state.user){loginForm();return;}if(!state.user.affiliate||!state.user.completed){toast('Ative seu perfil de afiliado para indicar.');location.hash='perfil';modal.close();return;}
-      const url=new URL('/',location.origin);url.searchParams.set('product',id);url.searchParams.set('ref',state.user.uid);url.hash='explorar';
+      const url=new URL('/',location.origin);url.searchParams.set('product',id);url.searchParams.set('ref',state.user.uid);url.hash=productRoute(id);
       dialog('Seu link de indicação',`<p>Compartilhe este link com quem se interessar pelo produto.</p>${field('Link exclusivo','affiliateLink',url.href,'text','readonly')}<div class="dialog-actions">${button('Copiar link','copy-affiliate')}</div>`);
     }
     else if(a==='copy-affiliate'){const input=modal.querySelector('[name=affiliateLink]');input.select();try{await navigator.clipboard.writeText(input.value);toast('Link copiado.');}catch{document.execCommand('copy');toast('Link selecionado para copiar.');}}
@@ -273,7 +358,15 @@ document.addEventListener('submit',async event=>{
   const f=event.target;if(!f.matches('[data-form]'))return;event.preventDefault();busy(f,true);const type=f.dataset.form,id=f.dataset.id;
   try{
     if(type==='login'){await signInWithEmailAndPassword(state.auth,val(f,'email'),val(f,'password'));return;}
-    if(type==='signup'){const user=await createUserWithEmailAndPassword(state.auth,val(f,'email'),val(f,'password'));await sendEmailVerification(user.user);toast('Conta criada. Confira o e-mail para confirmar seu cadastro.');return;}
+    if(type==='signup'){
+      state.signingUp=true;
+      try{
+        const account=await createUserWithEmailAndPassword(state.auth,val(f,'email'),val(f,'password'));
+        await sendEmailVerification(account.user);
+        toast('Conta criada. Confira o e-mail para confirmar seu cadastro.');
+      }catch(error){state.signingUp=false;throw error;}
+      return;
+    }
     if(type==='forgot'){await sendPasswordResetEmail(state.auth,val(f,'email'));toast('Se existir uma conta para esse e-mail, você receberá instruções.');modal.close();return;}
     if(type==='profile'){await api('/profile',{method:'PUT',body:{fullName:val(f,'fullName'),documentNumber:val(f,'documentNumber'),phone:val(f,'phone'),address:val(f,'address'),seller:checked(f,'seller'),affiliate:checked(f,'affiliate'),acceptTerms:checked(f,'acceptTerms'),termsVersion:f.dataset.termsVersion}});await loadMe();}
     else if(type==='settings'){await api('/admin/settings',{method:'PUT',body:{brand:val(f,'brand'),platformFeeBp:cents(val(f,'fee')),categories:val(f,'categories').split('\n').map(x=>x.trim()).filter(Boolean),termsVersion:val(f,'termsVersion'),termsText:val(f,'termsText'),privacyText:val(f,'privacyText'),maintenance:checked(f,'maintenance'),marketplaceEnabled:checked(f,'marketplaceEnabled'),affiliatesEnabled:checked(f,'affiliatesEnabled'),projectsEnabled:checked(f,'projectsEnabled'),paymentsEnabled:checked(f,'paymentsEnabled'),expectedRevision:Number(f.dataset.revision)}});await loadMe();}
@@ -309,15 +402,61 @@ document.addEventListener('submit',async event=>{
   }catch(e){if(modal.open&&modal.contains(f))dialogError(e);else toast(e.message,true);}finally{if(f.isConnected)busy(f,false);}
 });
 document.addEventListener('input',event=>{if(!['product-search','category-filter'].includes(event.target.id))return;const q=(document.querySelector('#product-search')?.value||'').toLocaleLowerCase('pt-BR'),category=document.querySelector('#category-filter')?.value;const list=state.data.catalog.filter(p=>(!category||p.category===category)&&`${p.title} ${p.description}`.toLocaleLowerCase('pt-BR').includes(q));document.querySelector('#product-results').innerHTML=productCards(list,location.hash==='#catalogo');});
-window.addEventListener('hashchange',()=>{modal.close();route();});
+function renderStoreResults(){
+  const cards=document.querySelector('#store-cards');
+  if(!cards)return;
+  const result=storefrontResults(state.data.catalog,{filters,affiliatesEnabled:state.cfg.affiliatesEnabled,user:state.user});
+  cards.innerHTML=result.cards;
+  document.querySelector('#store-results-title').textContent=result.heading;
+  document.querySelector('#store-results-count').textContent=result.count;
+  for(const category of document.querySelectorAll('.store-category'))category.setAttribute('aria-pressed',String(category.dataset.id===filters.category));
+}
+function showStoreResults(){
+  const results=document.querySelector('#store-results');
+  results?.focus({preventScroll:true});
+  results?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+}
+document.addEventListener('input',event=>{
+  if(event.target.id!=='store-query')return;
+  filters.query=event.target.value;
+  renderStoreResults();
+});
+document.addEventListener('change',event=>{
+  if(event.target.id!=='store-order')return;
+  filters.order=event.target.value;
+  renderStoreResults();
+});
+document.addEventListener('scroll',event=>{
+  const track=event.target;
+  if(!track.matches?.('.store-gallery-track')||track.children.length<2||!track.clientWidth)return;
+  const selected=Math.round(track.scrollLeft/track.clientWidth);
+  const count=document.querySelector('.store-gallery-count');
+  const value=`${selected+1} / ${track.children.length}`;
+  if(count.textContent===value)return;
+  count.textContent=value;
+  for(const thumbnail of document.querySelectorAll('.store-thumbnails button'))thumbnail.setAttribute('aria-pressed',String(Number(thumbnail.dataset.id)===selected));
+},true);
+document.addEventListener('submit',event=>{
+  if(!event.target.matches('[data-store-search]'))return;
+  event.preventDefault();
+  showStoreResults();
+});
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&document.querySelector('.sidebar.open'))toggleMenu(false);
+});
+window.addEventListener('hashchange',()=>{modal.close();window.scrollTo(0,0);route();});
 window.addEventListener('focus',()=>poll());
 window.completeMobileLogin=async(code,verifier)=>{try{const r=await api('/mobile/exchange',{method:'POST',anonymous:true,body:{code,verifier}});await signInWithCustomToken(state.auth,r.customToken);}catch(e){toast(e.message,true);}};
 window.onNativeReturn=async(orderId)=>{if(!state.user){state.pendingNativeOrder=orderId;toast('Entre na sua conta para conferir o pedido.');return;}try{location.hash='pedidos';await route();await orderDialog(orderId);}catch(e){toast(e.message,true);}};
 async function boot(){
   try{
+    const sharedProduct=new URLSearchParams(location.search).get('product');
+    if(sharedProduct&&['','#explorar'].includes(location.hash)&&/^[\w-]{1,128}$/.test(sharedProduct)){
+      history.replaceState(history.state,'',`#${productRoute(sharedProduct)}`);
+    }
     const result=await api('/bootstrap',{anonymous:true});state.configured=result.configured;state.cfg=result.settings;
     if(state.configured){state.auth=getAuth(initializeApp(result.firebase));state.auth.languageCode='pt-BR';onAuthStateChanged(state.auth,async user=>{
-      try{if(user){await loadMe();if(state.user.isAdmin&&!sessionStorage.getItem('sam.mode'))state.mode='admin';modal.close();if(!state.user.completed&&!state.user.isOwner)location.hash='perfil';else if(state.user.isAdmin&&(adminApp()||(!location.hash||location.hash==='#explorar')))location.hash='central';await route();await poll();const returned=state.pendingNativeOrder||new URLSearchParams(location.search).get('order');if(returned&&!state.openedReturnOrder){state.openedReturnOrder=true;state.pendingNativeOrder='';await orderDialog(returned);}if(isNative())window.SamNative.webReady();}
+      try{if(user){await loadMe();if(state.user.isAdmin&&!sessionStorage.getItem('sam.mode'))state.mode='admin';modal.close();if(state.signingUp&&!state.user.completed)location.hash='perfil';else if(admin()&&(adminApp()||(!location.hash||location.hash==='#explorar')))location.hash='central';state.signingUp=false;await route();await poll();const returned=state.pendingNativeOrder||new URLSearchParams(location.search).get('order');if(returned&&!state.openedReturnOrder){state.openedReturnOrder=true;state.pendingNativeOrder='';await orderDialog(returned);}if(isNative())window.SamNative.webReady();}
         else{state.user=null;state.mode='user';state.notifications=[];state.notificationInitialized=false;await route();if(isNative())window.SamNative.webReady();}}
       catch(e){state.user=null;toast(e.message,true);await route();}
     });}else await route();

@@ -196,6 +196,14 @@ export class Service {
       const cfg=await this.settings();if(!cfg.marketplaceEnabled)return {items:[],nextCursor:null};
       const result=await this.store.list('products',[['status','==','published']],url.searchParams.get('cursor')||'');return {...result,items:result.items.map(p=>this.publicProduct(p))};
     }
+    const catalogItem=path.match(/^\/catalog\/([\w-]{1,128})$/);
+    if(catalogItem&&method==='GET'){
+      const cfg=await this.settings();
+      assert(cfg.marketplaceEnabled,404,'NOT_FOUND','Anúncio indisponível.');
+      const product=await this.store.get('products',catalogItem[1]);
+      assert(product?.status==='published',404,'NOT_FOUND','Anúncio indisponível.');
+      return this.publicProduct(product);
+    }
     if(path==='/news'&&method==='GET')return this.store.list('news',[['published','==',true]],url.searchParams.get('cursor')||'');
     if(path==='/projects'&&method==='GET'){const cfg=await this.settings();if(!cfg.projectsEnabled)return {items:[],nextCursor:null};return this.store.list('projects',[['status','==','published']],url.searchParams.get('cursor')||'');}
     const user=await this.user(request),cfg=await this.settings();
