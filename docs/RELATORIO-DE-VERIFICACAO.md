@@ -7,7 +7,8 @@ Data: 20/11/2026, São Paulo.
 | Verificação | Resultado |
 | --- | --- |
 | Sintaxe JavaScript/ESM | Aprovada |
-| Testes automatizados | 27 aprovados, zero falhas |
+| Testes automatizados | 28 aprovados, zero falhas |
+| Inicialização com `require(ESM)` desabilitado | Aprovada após correção do build; assinaturas e integração Passport verificadas |
 | Compilação Web com esbuild | Aprovada |
 | Auditoria npm após atualização e override | Zero vulnerabilidades reportadas |
 | Interface inicial no navegador | Carregou e apresentou a configuração pendente; navegação inicial conferida |
@@ -21,6 +22,8 @@ Data: 20/11/2026, São Paulo.
 | Publicação GitHub/Netlify | Preparada em arquivos; não realizada na conta do usuário |
 
 Os testes usam repositório em memória, autenticação controlada e respostas de provedor simuladas exclusivamente no ambiente de teste. O repositório de teste impõe leituras antes de gravações e transações atômicas. Ele não participa do código de produção. Não foi executado um emulador Firestore nesta entrega.
+
+Correção posterior da inicialização na Netlify: o erro público de importação de `jose` foi reproduzido com as dependências instaladas por `npm ci`. O build corrigido e os 28 testes passaram com `--no-experimental-require-module`. A correção precisa ser publicada no projeto do usuário; não foi validada com as credenciais privadas de produção.
 
 ## Casos cobertos
 

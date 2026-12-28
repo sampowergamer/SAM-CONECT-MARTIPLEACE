@@ -199,10 +199,10 @@ async function salesPage(){
   return title('Venda para a sua rede','Cadastre, edite e acompanhe seus anúncios.',button('Novo produto','new-product'))
     + (!state.user.completed?`<div class="strip">Complete o cadastro antes de cadastrar um produto. ${link('Completar perfil','perfil')}</div>`:'')
     + `<section class="panel">
-      <div class="panel-head"><div><h2>Recebimentos</h2><p>${owner()?'Sua conta de recebimento fica em Integrações.':state.sellerConnected?'Sua conta Mercado Pago já está vinculada.':'Vincule a sua conta Mercado Pago para receber por esse provedor.'}</p></div>
+      <div class="panel-head"><div><h2>Recebimentos</h2><p>${owner()?'Sua conta de recebimento fica em Integrações.':state.commerce.centralCollection?'A SAM CONECTA recebe e repassa o valor líquido da sua venda por Pix.':state.sellerConnected?'Sua conta Mercado Pago já está vinculada.':'Vincule a sua conta Mercado Pago para receber por esse provedor.'}</p></div>
       ${!owner()&&state.sellerConnected?'<span class="status good">Mercado Pago vinculado</span>':''}</div>
       <div class="row">
-        ${!owner()&&!state.sellerConnected?button('Vincular Mercado Pago','seller-connect','secondary'):''}
+        ${!owner()&&state.commerce.centralCollection?button('Cadastrar chave Pix','pix-destination','secondary'):!owner()&&!state.sellerConnected?button('Vincular Mercado Pago','seller-connect','secondary'):''}
         ${state.stripeSellerConnected?'<span class="status good">Stripe Connect vinculada</span>':''}
       </div>
       <small>Taxa da plataforma: ${pct(state.cfg.platformFeeBp)}.</small>
@@ -381,11 +381,12 @@ function settingsPage(){const c=state.cfg;return title('Configurações da centr
 async function usersPage(){const rows=await collection('/admin/users');state.data.users=rows;return title('Pessoas da sua rede','Gerencie acesso de usuários e administradores.')+`<section class="panel"><div class="table-wrap"><table><thead><tr><th>Pessoa</th><th>Perfil</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${rows.map(u=>`<tr><td><strong>${esc(u.fullName||'Cadastro incompleto')}</strong><small>${esc(u.email)}</small></td><td>${u.role==='admin'?'Administrador':u.seller&&u.affiliate?'Vendedor e afiliado':u.seller?'Vendedor':u.affiliate?'Afiliado':'Usuário'}</td><td>${badge(u.status)}</td><td>${u.uid===state.user.uid?'<small>Sua conta</small>':`<button class="button secondary small" data-action="manage-user" data-id="${esc(u.uid)}">Gerenciar</button>${u.seller?` <button class="button secondary small" data-action="link-stripe-seller" data-id="${esc(u.uid)}">Vincular Stripe</button>`:''}`}</td></tr>`).join('')}</tbody></table></div></section>`;}
 function commissionsTable(rows,payout){return rows.length?`<div class="table-wrap"><table><thead><tr><th>Venda</th><th>Apurado</th><th>Repassado</th><th>Diferença</th>${payout?'<th>Ação</th>':''}</tr></thead><tbody>${rows.map(c=>`<tr><td><strong>${esc(c.productTitle)}</strong><small>${esc(c.orderId.slice(-10))}</small></td><td>${money(c.earnedCents)}</td><td>${money(c.paidCents)}${c.pendingPixId?'<small>Pix em processamento</small>':''}</td><td>${money(c.earnedCents-c.paidCents)}</td>${payout?`<td><button class="button secondary small" data-action="payout" data-id="${esc(c.id)}" ${c.earnedCents<=c.paidCents&&!c.lastPixId?'disabled':''}>${c.lastPixId?'Conferir Pix':'Repassar'}</button></td>`:''}</tr>`).join('')}</tbody></table></div>`:empty('Nenhuma comissão apurada','As comissões entram aqui após a confirmação de uma venda indicada.','','wallet');}
 async function payoutsPage(){
-  const [rows,transfers]=await Promise.all([collection('/admin/commissions'),collection('/admin/pix-transfers')]);
+  const [rows,transfers,sellerOrders]=await Promise.all([collection('/admin/commissions'),collection('/admin/pix-transfers'),collection('/admin/seller-payouts')]);
   state.data.commissions=rows;
   state.data.pixTransfers=transfers;
   return title('Comissões e repasses','Envie e acompanhe os Pix pelo Mercado Pago.')
-    +'<section class="panel">'+commissionsTable(rows,true)+'</section>'+pixTransfersTable(transfers);
+    +'<section class="panel"><h2>Repasses aos vendedores</h2>'+ (sellerOrders.length?`<div class="table-wrap"><table><thead><tr><th>Venda</th><th>Valor do vendedor</th><th>Repassado</th><th>Pagamento</th><th></th></tr></thead><tbody>${sellerOrders.map(o=>`<tr><td>${esc(o.productTitle)}<small>${esc(o.id.slice(-10))}</small></td><td>${money(o.sellerCents)}</td><td>${money(o.sellerPaidCents||0)}</td><td>${badge(o.paymentStatus)}<small>${o.fundsReleased?'Saldo liberado':'Aguardando liberação'}</small></td><td><button class="button secondary small" data-action="seller-payout" data-id="${esc(o.id)}">Conferir repasse</button></td></tr>`).join('')}</tbody></table></div>`:'<p>Nenhuma venda no modelo centralizado.</p>')+'</section>'
+    +'<section class="panel gap-top"><h2>Comissões de afiliados</h2>'+commissionsTable(rows,true)+'</section>'+pixTransfersTable(transfers);
 }
 async function newsPage(edit){const rows=await collection(edit?'/admin/news':'/news');state.data.news=rows;return title('Novidades da plataforma','Comunicados e oportunidades para a sua rede.',edit?button('Publicar novidade','new-news'):'')+`<div class="stack">${rows.length?rows.map(n=>`<article class="panel">${n.image?`<img class="detail-image" src="${esc(n.image)}" alt="" loading="lazy">`:''}<div class="row gap-top"><h2>${esc(n.title)}</h2>${edit?`<span class="status">${n.published?'Publicado':'Oculto'}</span>`:''}</div><div class="description">${esc(n.body)}</div><div class="row gap-top"><small>${date(n.updatedAt)}</small>${edit?`<button class="button secondary small right" data-action="edit-news" data-id="${esc(n.id)}">Editar</button>`:''}</div></article>`).join(''):empty('As novidades vão aparecer aqui','A administração pode publicar comunicados para todos os usuários.','','news')}</div>`;}
 function newsForm(n={}){dialog(n.id?'Editar novidade':'Nova publicação',`<form data-form="news" data-id="${esc(n.id||'')}">${field('Título','title',n.title,'text','required maxlength="160"')}${area('Conteúdo','body',n.body,'required minlength="5" maxlength="10000"')}${field('Imagem HTTPS (opcional)','image',n.image,'url')}${check('Publicar para os usuários','published',n.published??true)}<div class="dialog-actions"><button class="button" type="submit">Salvar publicação</button></div></form>`);}
@@ -584,6 +585,10 @@ document.addEventListener('click',async event=>{
         ${owner()&&state.commerce.promotionsEnabled?'<button type="button" class="button secondary full gap-top" data-action="manage-promotion" data-id="'+esc(id)+'">Gerenciar destaque</button>':''}
       </form>`);
     }
+    else if(a==='seller-payout'){
+      await api('/orders/'+id+'/sync',{method:'POST',body:{}});
+      dialog('Repasse ao vendedor',pixPaymentForm(await api('/admin/pix-transfers/seller/'+id)));
+    }
     else if(a==='payout'){
       const preview=await api('/admin/pix-transfers/commission/'+id);
       if(preview.programEnabled||preview.locked||preview.transfer){
@@ -631,7 +636,7 @@ document.addEventListener('submit',async event=>{
       return;
     }
     else if(type==='commerce-settings'){
-      const flags=['promotionsEnabled','invitesEnabled','stripeCard','stripePix','mpCredit','mpDebit','mpPix','mpPayoutsEnabled','nowPaymentsEnabled'];
+      const flags=['promotionsEnabled','invitesEnabled','stripeCard','stripePix','mpCredit','mpDebit','mpPix','mpPayoutsEnabled','nowPaymentsEnabled','centralCollection','centralAuthorized'].filter(flag=>f.elements[flag]);
       const controls=Object.fromEntries(flags.map(flag=>[flag,checked(f,flag)]));
       const config=await api('/admin/commerce',{method:'PUT',body:{...controls,inviteRewardCents:cents(val(f,'inviteReward')),expectedRevision:Number(f.dataset.revision)}});
       state.commerce=config;
@@ -665,7 +670,7 @@ document.addEventListener('submit',async event=>{
     else if(type==='stripe-seller')await api('/admin/users/'+id+'/stripe',{method:'PUT',body:{accountId:val(f,'accountId')}});
     else if(type==='commerce-checkout'){
       f.querySelector('[data-checkout-error]').textContent='';
-      const payload={paymentMethod:val(f,'method'),expectedTotalCents:Number(f.dataset.total),client:checkoutClient()};
+      const payload={paymentMethod:val(f,'method'),collectionMode:f.querySelector('[name=method]:checked')?.dataset.collection||'standard',expectedTotalCents:Number(f.dataset.total),client:checkoutClient()};
       const promotion=f.dataset.kind==='promotion';
       if(promotion){payload.planId=id;payload.planRevision=Number(f.dataset.revision);}
       else{
@@ -786,7 +791,7 @@ async function boot(){
     if(sharedProduct&&['','#explorar'].includes(location.hash)&&/^[\w-]{1,128}$/.test(sharedProduct)){
       history.replaceState(history.state,'',`#${productRoute(sharedProduct)}`);
     }
-    const result=await api('/bootstrap',{anonymous:true});state.configured=result.configured;state.cfg=result.settings;state.commerce=result.commerce||{};state.version=result.version||'0.1.7';
+    const result=await api('/bootstrap',{anonymous:true});state.configured=result.configured;state.cfg=result.settings;state.commerce=result.commerce||{};state.version=result.version||'0.1.8';
     if(state.configured){state.auth=getAuth(initializeApp(result.firebase));state.auth.languageCode='pt-BR';onAuthStateChanged(state.auth,async user=>{
       try{if(user){await loadMe();if(state.user.isAdmin&&!sessionStorage.getItem('sam.mode'))state.mode='admin';modal.close();if(state.signingUp&&!state.user.completed)location.hash='perfil';else if(admin()&&(adminApp()||(!location.hash||location.hash==='#explorar')))location.hash='central';state.signingUp=false;await route();await poll();const returned=state.pendingNativeOrder||new URLSearchParams(location.search).get('order');if(returned&&!state.openedReturnOrder){state.openedReturnOrder=true;state.pendingNativeOrder='';await orderDialog(returned);}if(isNative())window.SamNative.webReady();}
         else{state.user=null;state.mode='user';state.notifications=[];state.notificationInitialized=false;await route();if(isNative())window.SamNative.webReady();}}

@@ -15,7 +15,7 @@ const reasons={
 
 export function pixDestinationForm(destination){
   return [
-    destination?'<p>Chave cadastrada <strong>'+esc(destination.mask)+'</strong></p>':'<p>Cadastre a chave Pix da sua conta para receber comissões e recompensas.</p>',
+    destination?'<p>Chave cadastrada <strong>'+esc(destination.mask)+'</strong></p>':'<p>Cadastre a chave Pix da sua conta para receber vendas, comissões e recompensas.</p>',
     '<form data-form="pix-destination" data-revision="'+(destination?.revision||0)+'">',
     select('Tipo da chave','type',pixKinds,destination?.type||'CPF'),
     field('Chave Pix','value','','text','required maxlength="150" autocomplete="off"'),
@@ -42,7 +42,7 @@ export function pixPaymentForm(preview){
   if(locked||!availableCents&&transfer)return pixSyncForm(transfer);
   if(!enabled)return '<p>Ative e configure os repasses Mercado Pago em Promoções e pagamentos.</p>';
   if(!destination)return '<p>O beneficiário precisa cadastrar a chave Pix em Meu perfil.</p>';
-  if(!availableCents)return '<p>Este registro está sem valor disponível para repasse.</p>';
+  if(!availableCents)return '<p>'+esc(preview.blockedReason||'Este registro está sem valor disponível para repasse.')+'</p>';
   const value=decimal(availableCents).replace('.',',');
   const metadata=' data-id="'+esc(targetId)+'" data-kind="'+esc(kind)+'" data-balance="'+availableCents
     +'" data-revision="'+destination.revision+'" data-key="'+crypto.randomUUID().replace(/-/g,'')+'"';
@@ -58,7 +58,7 @@ export function pixTransfersTable(transfers){
   return '<section class="panel gap-top"><h2>Pix pelo Mercado Pago</h2>'
     +(transfers.length?'<div class="table-wrap"><table><thead><tr><th>Beneficiário</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>'
     +transfers.map(transfer=>{
-      const label=transfer.kind==='invite'?'Convite':'Comissão';
+      const label=transfer.kind==='invite'?'Convite':transfer.kind==='seller'?'Venda':'Comissão';
       return '<tr><td><strong>'+esc(transfer.recipientName||'Beneficiário')+'</strong><small>'+label+' · '+date(transfer.createdAt)+'</small></td>'
         +'<td>'+money(transfer.amountCents)+'</td><td>'+esc(transferLabel[transfer.state]||transfer.state)+'</td>'
         +'<td><button class="button secondary small" type="button" data-action="pix-transfer-detail" data-id="'+esc(transfer.id)+'">Conferir</button></td></tr>';

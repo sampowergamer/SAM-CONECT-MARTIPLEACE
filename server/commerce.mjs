@@ -1,7 +1,7 @@
 import {assert,boolean,defaults,hash,id,integer,key,now,ready,text} from './domain.mjs';
 import {trustedCheckout} from './stripe.mjs';
 
-const commerceDefaults={revision:0,promotionsEnabled:false,invitesEnabled:false,inviteRewardCents:0,stripeCard:false,stripePix:false,mpCredit:false,mpDebit:false,mpPix:false,mpPayoutsEnabled:false,nowPaymentsEnabled:false};
+const commerceDefaults={revision:0,promotionsEnabled:false,invitesEnabled:false,inviteRewardCents:0,stripeCard:false,stripePix:false,mpCredit:false,mpDebit:false,mpPix:false,mpPayoutsEnabled:false,nowPaymentsEnabled:false,centralCollection:false};
 const isCurrent=promotion=>promotion?.endsAt&&Date.parse(promotion.endsAt)>Date.now();
 const usablePack=order=>order?.kind==='promotion'&&order.paymentStatus==='paid'&&order.liveMode===true;
 const clientName=value=>['android','android-adm'].includes(value)?value:'web';
@@ -9,7 +9,7 @@ const clientName=value=>['android','android-adm'].includes(value)?value:'web';
 export class Commerce {
   constructor(service){this.service=service;this.store=service.store;}
   async settings(store=this.store){return {...commerceDefaults,...await store.get('settings','commerce')};}
-  flags(settings){return {revision:settings.revision,promotionsEnabled:settings.promotionsEnabled,invitesEnabled:settings.invitesEnabled,inviteRewardCents:settings.inviteRewardCents};}
+  flags(settings){return {revision:settings.revision,promotionsEnabled:settings.promotionsEnabled,invitesEnabled:settings.invitesEnabled,inviteRewardCents:settings.inviteRewardCents,...(settings.centralCollection?{centralCollection:true}:{})};}
   async saveSettings(user,body){
     this.service.owner(user);
     const fields=['promotionsEnabled','invitesEnabled','stripeCard','stripePix','mpCredit','mpDebit','mpPix'];
@@ -17,6 +17,15 @@ export class Commerce {
     next.inviteRewardCents=integer(body.inviteRewardCents??0,next.invitesEnabled?1:0);
     if(body.mpPayoutsEnabled!==undefined)next.mpPayoutsEnabled=boolean(body.mpPayoutsEnabled);
     if(body.nowPaymentsEnabled!==undefined)next.nowPaymentsEnabled=boolean(body.nowPaymentsEnabled);
+    const initial=await this.settings();
+    if(body.centralCollection!==undefined)next.centralCollection=boolean(body.centralCollection);
+    if(next.centralCollection&&!initial.centralCollection){
+      assert(body.centralAuthorized===true,409,'CENTRAL_AUTHORIZATION','Confirme a autorização contratual do Mercado Pago para receber vendas de terceiros e fazer repasses.');
+      const credentials=await this.service.mp.credentials();
+      assert(credentials.environment==='production'&&credentials.accessToken&&credentials.webhookSecret,409,'MP_CREDENTIALS','Configure as credenciais de produção e o webhook Mercado Pago.');
+      await this.service.mp.account(credentials.accessToken);
+      next.centralAuthorizedAt=now();
+    }
     if(next.mpPayoutsEnabled)assert(this.service.mpPayouts.configured(),409,'MP_PAYOUT_SETUP','Configure o Access Token Payouts e a chave Ed25519 na Netlify.');
     let activeNowCredential='';
     if(next.nowPaymentsEnabled&&!(await this.settings()).nowPaymentsEnabled){
@@ -31,7 +40,7 @@ export class Commerce {
       const previous=await this.settings(tx);
       assert(previous.revision===body.expectedRevision,409,'CONFIG_CHANGED','As configurações mudaram. Atualize e tente novamente.');
       if(activeNowCredential)await this.service.nowSettings.assertCurrent(activeNowCredential,tx);
-      const updated={mpPayoutsEnabled:previous.mpPayoutsEnabled,nowPaymentsEnabled:previous.nowPaymentsEnabled,...next,revision:previous.revision+1,updatedAt:now()};
+      const updated={mpPayoutsEnabled:previous.mpPayoutsEnabled,nowPaymentsEnabled:previous.nowPaymentsEnabled,centralCollection:previous.centralCollection,centralAuthorizedAt:previous.centralAuthorizedAt||null,...next,revision:previous.revision+1,updatedAt:now()};
       tx.set('settings','commerce',updated);
       this.service.audit(tx,user,'commerce.updated','commerce',{revision:updated.revision});
       return updated;
@@ -40,10 +49,12 @@ export class Commerce {
   async paymentOptions(settings,{sellerId='',platform=false}={}){
     const config=await this.settings();
     const options=[];
-    if(settings.paymentsEnabled&&this.service.env.PAYMENTS_ENABLED==='true'&&(platform||await this.store.get('privateSellers',sellerId))){
+    const central=config.centralCollection&&!platform;
+    if(settings.paymentsEnabled&&this.service.env.PAYMENTS_ENABLED==='true'&&(platform||central||await this.store.get('privateSellers',sellerId))){
       const methods=[config.mpCredit?'credit':'',config.mpDebit?'debit':'',config.mpPix?'pix':''].filter(Boolean);
-      options.push({id:'mercadopago',provider:'Mercado Pago',methods});
+      options.push({id:'mercadopago',provider:'Mercado Pago',methods,...(central?{collectionMode:'central'}:{})});
     }
+    if(central)return options; // Outros provedores conservam seus contratos.
     const crypto=platform&&config.nowPaymentsEnabled&&(await this.service.nowSettings.current()).configured
       ? [{id:'nowpayments',provider:'NOWPayments',methods:['crypto']}]:[];
     if(!this.service.stripe.live()&&this.service.env.STRIPE_ALLOW_TEST_CHECKOUT!=='true')return [...options,...crypto];

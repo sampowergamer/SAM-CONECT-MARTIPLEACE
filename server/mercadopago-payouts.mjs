@@ -43,7 +43,7 @@ export class MercadoPagoPayouts {
     return response.json();
   }
   async create(transfer,destination,callback){
-    const description=transfer.kind==='invite'?'Recompensa por convite':'Comissao de afiliado';
+    const description=transfer.kind==='invite'?'Recompensa por convite':transfer.kind==='seller'?'Repasse de venda':'Comissao de afiliado';
     const response=await this.request('/v1/payouts',{reference:transfer.reference,body:{
       external_reference:transfer.reference,description,config:{notification_url:callback},
       transactions:[{

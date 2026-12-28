@@ -40,9 +40,9 @@ export function checkoutReview({item,options,kind,user,brand}){
         ${options.length?`<form data-form="commerce-checkout" data-kind="${kind}" data-id="${esc(item.id)}" data-total="${amount}" data-revision="${item.revision||0}" data-key="${crypto.randomUUID().replace(/-/g,'')}">
           <fieldset class="checkout-options"><legend class="visually-hidden">Escolha a forma de pagamento</legend>
             ${options.map((option,index)=>`<label class="checkout-option">
-              <input type="radio" name="method" value="${esc(option.id)}" ${index===0?'checked':''} required>
+              <input type="radio" name="method" data-collection="${esc(option.collectionMode||'standard')}" value="${esc(option.id)}" ${index===0?'checked':''} required>
               <span class="checkout-option-label"><span class="checkout-provider">${esc(option.provider)} ${option.test?'· ambiente de teste':''}</span>
-                <span class="payment-marks">${option.methods.length?paymentMarks(option.methods):'Confira os meios disponíveis na página do provedor.'}</span></span>
+                ${option.collectionMode==='central'?'<small>Recebido pela SAM CONECTA, com repasse ao vendedor.</small>':''}<span class="payment-marks">${option.methods.length?paymentMarks(option.methods):'Confira os meios disponíveis na página do provedor.'}</span></span>
             </label>`).join('')}
           </fieldset>
           <p class="footer-note">O provedor selecionado processa o pagamento. A confirmação aparece em Meus pedidos.</p>
@@ -125,12 +125,18 @@ export function adminCommercePage(data,plans,promotions,invites){
           ${field('Webhook Stripe','stripeWebhook',new URL('/api/webhooks/stripe',location.origin).href,'url','readonly')}
         </div>
       </div>
+      <hr><h3>Recebimento das vendas</h3>
+      <p>Checkout Mercado Pago: ${data.mpCheckout?.environmentEnabled?'Netlify ativo':'Netlify PAYMENTS_ENABLED pendente'} · ${data.mpCheckout?.panelEnabled?'Painel ativo':'Pagamentos desligados em Configurações'} · ${data.mpCheckout?.configured?'Integração cadastrada':'Credenciais pendentes'}.</p>
+      ${destination('Configurações de pagamento','configuracoes','secondary small')}
+      ${check('Receber as vendas de terceiros na conta SAM CONECTA','centralCollection',config.centralCollection,'O vendedor recebe por repasse Pix após a confirmação e liberação do pagamento e conclusão da entrega.')}
+      ${!config.centralCollection?check('Confirmo que o Mercado Pago autorizou contratualmente este modelo de recebimento e repasse','centralAuthorized',false):''}
+      <p class="footer-note">A opção central usa somente Mercado Pago para vendas de terceiros. Stripe e NOWPayments continuam disponíveis nos anúncios próprios e pacotes conforme seus controles. A taxa do ADM e a comissão são descontadas do repasse; a plataforma assume as tarifas do provedor.</p>
       <hr><h3>Meios exibidos no Mercado Pago</h3>
       <div class="row">${check('Crédito','mpCredit',config.mpCredit)}${check('Débito','mpDebit',config.mpDebit)}${check('Pix','mpPix',config.mpPix)}</div>
       <p class="footer-note">Marque os meios habilitados na sua conta. A seleção final aparece no Mercado Pago.</p>
       <hr><div class="grid two">
         <div><h3>Repasses pelo Mercado Pago</h3>
-          ${check('Ativar Pix de convites e comissões','mpPayoutsEnabled',config.mpPayoutsEnabled,status(data.mpPayoutsConfigured))}
+          ${check('Ativar Pix de vendedores, convites e comissões','mpPayoutsEnabled',config.mpPayoutsEnabled,status(data.mpPayoutsConfigured))}
           <p>Envie cada repasse pelo ADM, a partir do saldo Mercado Pago.</p>${destination('Conferir repasses','repasses','secondary small')}
         </div>
         <div class="commerce-provider-settings"><h3>NOWPayments</h3>

@@ -3,9 +3,13 @@ import {AppError,assert,hash,id,integer,key,now,readProviderEvent,ready,seal,tex
 const sources=new Map([
   ['invite',{table:'invitationRewards',recipient:'inviterId'}],
   ['commission',{table:'commissions',recipient:'affiliateId'}],
+  ['seller',{table:'orders',recipient:'sellerId'}],
 ]);
 const busyStates=new Set(['submitting','pending','review']);
-function available(kind,source){
+const centralReady=order=>order?.collectionMode==='central'&&order.liveMode===true&&order.paymentStatus==='paid'&&order.fundsReleased===true&&order.fulfillment==='completed'&&!order.needsAttention&&order.providerNetCents>=order.sellerCents+order.affiliateCents;
+function available(kind,source,order){
+  if(kind==='seller')return centralReady(source)?Math.max(0,source.sellerCents-(source.sellerPaidCents||0)):0;
+  if(source.centralCollection&&!centralReady(order))return 0;
   if(kind==='invite')return source.state==='approved'?source.amountCents:0;
   if(source.paymentStatus&&!['paid','partially_refunded'].includes(source.paymentStatus))return 0;
   return Math.max(0,source.earnedCents-(source.paidCents||0));
@@ -57,11 +61,13 @@ export class PixTransfers {
     assert(definition,400,'PAYOUT_TYPE','Tipo de repasse inválido.');
     const source=await store.get(definition.table,key(targetId));
     assert(source,404,'NOT_FOUND','Comissão ou recompensa não encontrada.');
-    return {table:definition.table,source,recipientId:source[definition.recipient]};
+    if(kind==='seller')assert(source.collectionMode==='central',409,'PAYOUT_TYPE','Este pedido não pertence ao recebimento centralizado.');
+    const order=kind==='commission'&&source.centralCollection?await store.get('orders',source.orderId):null;
+    return {table:definition.table,source,recipientId:source[definition.recipient],order};
   }
   async preview(user,kind,targetId){
     this.service.owner(user);
-    const {source,recipientId}=await this.source(this.store,kind,targetId);
+    const {source,recipientId,order}=await this.source(this.store,kind,targetId);
     const transferId=source.pendingPixId||source.lastPixId;
     const [profile,destination,transfer,settings]=await Promise.all([
       this.store.get('profiles',recipientId),this.store.get('privatePixDestinations',recipientId),
@@ -69,7 +75,8 @@ export class PixTransfers {
     ]);
     return {
       kind,targetId,recipientName:profile?.fullName||'',
-      availableCents:available(kind,source),destination:safeDestination(destination),
+      availableCents:available(kind,source,order),destination:safeDestination(destination),
+      blockedReason:(kind==='seller'||source.centralCollection)&&!centralReady(kind==='seller'?source:order)?'Repasse bloqueado até pagamento integral confirmado, saldo liberado, entrega concluída e valor líquido suficiente. Confira eventuais estornos ou contestações.':'',
       locked:Boolean(source.pendingPixId),programEnabled:settings.mpPayoutsEnabled,
       enabled:settings.mpPayoutsEnabled&&this.gateway.configured(),
       transfer:transfer?safeTransfer(transfer):null,
@@ -90,18 +97,21 @@ export class PixTransfers {
     const transferId=id(),callbackToken=id()+id();
     const {kind,targetId}=body;
     const amountCents=integer(body.amountCents,1);
+    // Atualiza o pagamento diretamente no provedor antes de autorizar uma saída.
+    const initial=await this.source(this.store,kind,targetId);
+    if(kind==='seller'||initial.source.centralCollection)await this.service.syncOrder(kind==='seller'?targetId:initial.source.orderId);
     const reservation=await this.store.transaction(async tx=>{
       const again=await tx.get('pixTransferKeys',idemId);
       if(again)return {existing:await tx.get('pixTransfers',again.transferId)};
       const config=await this.service.commerce.settings(tx);
-      const {table,source,recipientId}=await this.source(tx,kind,targetId);
+      const {table,source,recipientId,order}=await this.source(tx,kind,targetId);
       const recipient=await tx.get('profiles',recipientId),destination=await tx.get('privatePixDestinations',recipientId);
       assert(config.mpPayoutsEnabled,409,'PAYOUTS_DISABLED','Ative os repasses Mercado Pago no ADM.');
       assert(recipient?.status==='active',409,'PAYOUT_RECIPIENT','O beneficiário precisa estar com a conta ativa.');
       assert(destination,409,'PIX_DESTINATION','O beneficiário precisa cadastrar a chave Pix no perfil.');
       assert(destination.revision===body.expectedDestinationRevision,409,'PIX_CHANGED','A chave do beneficiário mudou. Revise o repasse.');
       assert(!source.pendingPixId,409,'PAYOUT_PENDING','Já existe um Pix aguardando confirmação.');
-      const balance=available(kind,source);
+      const balance=available(kind,source,order);
       assert(balance===body.expectedAvailableCents&&amountCents<=balance&&(kind!=='invite'||amountCents===balance),
         409,'BALANCE','O valor disponível mudou. Confira o saldo antes de enviar.');
       const snapshot=unseal(destination.encrypted,this.service.env.TOKEN_ENCRYPTION_KEY);
@@ -180,6 +190,7 @@ export class PixTransfers {
       const difference=applied-current.appliedCents;
       const updatedSource={...source,updatedAt:now()};
       if(!busyStates.has(status.state)&&source.pendingPixId===id)updatedSource.pendingPixId='';
+      if(current.kind==='seller'&&difference)updatedSource.sellerPaidCents=(source.sellerPaidCents||0)+difference;
       if(current.kind==='commission'&&difference)updatedSource.paidCents=(source.paidCents||0)+difference;
       if(current.kind==='invite'&&difference>0&&source.state==='approved'){
         Object.assign(updatedSource,{state:'paid',pixPaidId:id,paidAt:now(),paymentReference:status.transactionId});
