@@ -1,17 +1,19 @@
-import {AppError,assert,now,id,hash,key,text,integer,image,defaults,settingsInput,profileInput,productInput,splitMoney,requireOwner,requireAdmin,operate,ready,seal,unseal,validWebhook,paymentTransition,providerRegistry,challenge} from './domain.mjs';
+import {AppError,assert,now,id,hash,key,text,integer,image,https,defaults,settingsInput,profileInput,productInput,splitMoney,requireOwner,requireAdmin,operate,ready,seal,unseal,validWebhook,paymentTransition,providerRegistry,challenge} from './domain.mjs';
 import {MercadoPago} from './mercadopago.mjs';
 import {FirebaseImages} from './images.mjs';
+import {StripeGateway} from './stripe.mjs';
+import {Commerce} from './commerce.mjs';
 
 export class Service {
-  constructor(store,auth,env,provider,images){this.store=store;this.auth=auth;this.env=env;this.mp=provider||new MercadoPago(store,env);this.images=images||new FirebaseImages(store,env);}
+  constructor(store,auth,env,provider,images,stripe){this.store=store;this.auth=auth;this.env=env;this.mp=provider||new MercadoPago(store,env);this.images=images||new FirebaseImages(store,env);this.stripe=stripe||new StripeGateway(env);this.commerce=new Commerce(this);}
   async settings(){return {...defaults,...await this.store.get('settings','public')};}
-  async user(request){
+  async user(request,inviteCode){
     const bearer=request.headers.get('authorization')||'';assert(bearer.startsWith('Bearer '),401,'LOGIN_REQUIRED','Entre na sua conta.');
     let token;try{token=await this.auth.verifyIdToken(bearer.slice(7),true);}catch{throw new AppError(401,'INVALID_SESSION','Sua sessão expirou. Entre novamente.');}
     const owner=!!token.email_verified&&!!this.env.ADMIN_EMAIL&&token.email?.toLowerCase()===this.env.ADMIN_EMAIL.toLowerCase();
     let p=await this.store.get('profiles',token.uid);
     if(!p){p={uid:token.uid,email:token.email||'',fullName:token.name||'',photo:token.picture||'',status:'active',role:'user',completed:false,createdAt:now()};
-      p=await this.store.transaction(async tx=>{const old=await tx.get('profiles',token.uid);if(old)return old;tx.set('profiles',token.uid,p);return p;});}
+      p=await this.store.transaction(async tx=>{const old=await tx.get('profiles',token.uid);if(old)return old;await this.commerce.attributeInvite(tx,p,inviteCode);tx.set('profiles',token.uid,p);return p;});}
     assert(p.status==='active',403,'SUSPENDED','Sua conta está desativada. Contate a administração.');
     return {...p,uid:token.uid,isOwner:owner,isAdmin:owner||p.role==='admin',emailVerified:!!token.email_verified,authTime:token.auth_time};
   }
@@ -22,7 +24,7 @@ export class Service {
     await this.store.transaction(async tx=>{const r=await tx.get('rates',rid);assert((r?.count||0)<maximum,429,'RATE_LIMIT','Muitas tentativas. Aguarde um pouco e tente novamente.');tx.set('rates',rid,{count:(r?.count||0)+1,expiresAt:Date.now()+windowMs*2});});
   }
   owner(user,recent=false){requireOwner(user);if(recent)assert(Date.now()/1000-user.authTime<900,401,'REAUTHENTICATE','Entre novamente na conta para alterar credenciais.');}
-  publicProduct(p){const {sellerId,title,description,category,priceCents,affiliateBp,image,images,saleMode,stock,status,createdAt,updatedAt}=p;return {id:p.id,sellerId,title,description,category,priceCents,affiliateBp,image,images,saleMode,stock,status,createdAt,updatedAt};}
+  publicProduct(p){const {sellerId,title,description,category,priceCents,affiliateBp,image,images,saleMode,stock,status,listingUrl,createdAt,updatedAt}=p;return {id:p.id,sellerId,title,description,category,priceCents,affiliateBp,image,images,saleMode,stock,status,listingUrl,createdAt,updatedAt};}
   async saveSettings(user,body){
     this.owner(user);const result=await this.store.transaction(async tx=>{
       const old={...defaults,...await tx.get('settings','public')};assert(body.expectedRevision===old.revision,409,'CONFIG_CHANGED','As configurações mudaram. Atualize a página e tente novamente.');
@@ -87,19 +89,70 @@ export class Service {
         : data.affiliateRequested;
       const affiliateBp=affiliateRequested ? old?.affiliateBp||0 : 0;
       splitMoney(data.priceCents,cfg.platformFeeBp,affiliateBp);
-      const result={...old,...data,affiliateRequested,affiliateBp,sellerId:old?.sellerId||user.uid,status:user.isAdmin?'published':'pending',createdAt:old?.createdAt||now(),updatedAt:now()};tx.set('products',pid,result);this.audit(tx,user,'product.saved',pid);
-      this.notice(tx,id(),'Produto enviado',`${data.title}: ${user.isAdmin?'publicado':'aguardando aprovação'}.`,['admin',user.uid]);});return {id:pid};
+      const result={...old,...data,affiliateRequested,affiliateBp,sellerId:old?.sellerId||user.uid,status:user.isAdmin?(old?.status||'published'):'pending',createdAt:old?.createdAt||now(),updatedAt:now()};tx.set('products',pid,result);this.audit(tx,user,'product.saved',pid);
+      this.notice(tx,id(),'Produto atualizado',data.title,['admin',user.uid]);});return {id:pid};
+  }
+  orderKey(user,idem,namespace=''){
+    assert(idem&&/^[A-Za-z0-9_-]{16,100}$/.test(idem),400,'IDEMPOTENCY_KEY','Chave de pedido ausente. Atualize e tente novamente.');
+    return hash(`${user.uid}:${namespace}${idem}`);
+  }
+  checkoutAllowed(method,settings,config){
+    if(method==='mercadopago')assert(settings.paymentsEnabled&&this.env.PAYMENTS_ENABLED==='true',409,'PAYMENTS_DISABLED','Os pagamentos pelo Mercado Pago estão desativados.');
+    else assert((method==='stripe-card'&&config.stripeCard||method==='stripe-pix'&&config.stripePix)&&this.stripe.configured(method),409,'PAYMENT_METHOD','Este meio de pagamento está desativado.');
+  }
+  async prepareCheckout(method,{sellerId='',platform=false}={}){
+    if(method==='mercadopago'){
+      const credentials=await this.mp.credentials();
+      const account=sellerId?null:await this.mp.account(credentials.accessToken);
+      const seller=account?{accessToken:credentials.accessToken,collectorId:String(account.id)}:await this.mp.sellerCredentials(sellerId,platform?sellerId:'');
+      return {...seller,provider:'mercadopago',liveMode:credentials.environment==='production',useSplit:!platform};
+    }
+    assert(['stripe-card','stripe-pix'].includes(method),400,'PAYMENT_METHOD','Meio de pagamento inválido.');
+    assert(this.stripe.live()||this.env.STRIPE_ALLOW_TEST_CHECKOUT==='true',409,'STRIPE_ENVIRONMENT','Use as credenciais de produção da Stripe para receber pagamentos.');
+    const configuration=await this.stripe.methodConfiguration(method);
+    let collectorId='';
+    if(!platform){
+      const seller=await this.store.get('privateStripeSellers',sellerId);
+      assert(seller,409,'STRIPE_SELLER','O vendedor ainda precisa de uma conta Stripe Connect vinculada.');
+      collectorId=await this.stripe.recipient(seller.accountId);
+    }
+    return {provider:'stripe',configuration,collectorId,liveMode:this.stripe.live(),useSplit:!platform};
+  }
+  async startCheckout(order,gateway,returnToken){
+    try{
+      const checkout=gateway.provider==='stripe'?await this.stripe.checkout(order,gateway.configuration,returnToken):await this.mp.checkout(order,gateway.accessToken,returnToken);
+      await this.store.transaction(async tx=>{const current=await tx.get('orders',order.id);tx.set('orders',order.id,{...current,...checkout,paymentStatus:current.paymentStatus==='awaiting_checkout'?'pending':current.paymentStatus,updatedAt:now()});});
+      return {id:order.id,...checkout};
+    }catch(error){
+      const rejected=await this.store.transaction(async tx=>{
+        const current=await tx.get('orders',order.id);
+        const rejectedByProvider=error instanceof AppError&&error.code==='STRIPE_CHECKOUT_REJECTED'&&current.paymentStatus==='awaiting_checkout'&&!current.stripeSessionId;
+        if(rejectedByProvider){
+          const product=current.inventoryState==='reserved'?await tx.get('products',current.productId):null;
+          if(product)tx.set('products',product.id,{...product,stock:product.stock+1});
+          tx.set('orders',order.id,{...current,paymentStatus:'rejected',inventoryState:current.inventoryState==='reserved'?'released':current.inventoryState,updatedAt:now()});
+        }else{
+          tx.set('orders',order.id,{...current,checkoutError:true,updatedAt:now()});
+          this.notice(tx,`checkout_${order.id}`,'Checkout precisa de revisão','Não foi possível confirmar a criação do checkout. Confira o pedido antes de repetir.',['admin',order.buyerId],order.id);
+        }
+        return rejectedByProvider;
+      });
+      if(rejected)throw error;
+      throw new AppError(502,'CHECKOUT_REVIEW',`Pedido ${order.id} registrado, mas o checkout precisa de revisão. Consulte Meus pedidos.`);
+    }
   }
   async createOrder(user,body,idem){
-    assert(idem&&/^[A-Za-z0-9_-]{16,100}$/.test(idem),400,'IDEMPOTENCY_KEY','Chave de pedido ausente. Atualize e tente novamente.');await this.limit(user.uid,'orders',15);
-    const idemId=hash(`${user.uid}:${idem}`),existing=await this.store.get('orderKeys',idemId);if(existing)return {id:existing.orderId};
+    const idemId=this.orderKey(user,idem),existing=await this.store.get('orderKeys',idemId);if(existing)return {id:existing.orderId};
+    await this.limit(user.uid,'orders',15);
     const product=await this.store.get('products',key(body.productId));assert(product,404,'NOT_FOUND','Produto não encontrado.');
     const cfg=await this.settings();ready(user,cfg);assert(user.emailVerified,403,'EMAIL_REQUIRED','Confirme seu e-mail antes de comprar.');
-    let connection=null,mpCredentials=null;
+    const method=body.paymentMethod||'mercadopago';
+    let gateway=null,platform=false;
     if(product.saleMode==='online'){
-      assert(cfg.paymentsEnabled&&this.env.PAYMENTS_ENABLED==='true',409,'PAYMENTS_DISABLED','Os pagamentos online ainda não estão habilitados.');
-      const seller=await this.store.get('profiles',product.sellerId);const ownerId=seller?.email?.toLowerCase()===this.env.ADMIN_EMAIL?.toLowerCase()?product.sellerId:'';
-      connection=await this.mp.sellerCredentials(product.sellerId,ownerId);mpCredentials=await this.mp.credentials();
+      this.checkoutAllowed(method,cfg,await this.commerce.settings());
+      const seller=await this.store.get('profiles',product.sellerId);
+      platform=!!seller?.email&&seller.email.toLowerCase()===this.env.ADMIN_EMAIL?.toLowerCase();
+      gateway=await this.prepareCheckout(method,{sellerId:product.sellerId,platform});
     }
     const orderId=id(),returnToken=id()+id();
     const result=await this.store.transaction(async tx=>{
@@ -108,34 +161,46 @@ export class Service {
       const freshBuyer=await tx.get('profiles',user.uid);ready({...user,...freshBuyer},settings);
       assert(settings.marketplaceEnabled&&p?.status==='published'&&p.stock>0&&seller?.status==='active',409,'UNAVAILABLE','Produto indisponível.');
       assert(p.sellerId!==user.uid,400,'OWN_PRODUCT','Você não pode comprar o próprio produto.');
-      assert(p.saleMode!=='online'||settings.paymentsEnabled,409,'PAYMENTS_DISABLED','Pagamentos desabilitados.');
       assert(p.sellerId===product.sellerId&&p.saleMode===product.saleMode,409,'PRODUCT_CHANGED','O produto mudou. Tente novamente.');
+      if(body.expectedTotalCents!==undefined)assert(body.expectedTotalCents===p.priceCents,409,'PRICE_CHANGED','O preço mudou. Abra o checkout novamente.');
+      if(p.saleMode==='online'){
+        this.checkoutAllowed(method,settings,await this.commerce.settings(tx));
+        assert(platform===(!!seller.email&&seller.email.toLowerCase()===this.env.ADMIN_EMAIL?.toLowerCase()),409,'COLLECTOR_CHANGED','O recebedor mudou. Abra o checkout novamente.');
+        if(gateway.provider==='stripe'&&gateway.useSplit){
+          const current=await tx.get('privateStripeSellers',p.sellerId);
+          assert(current?.accountId===gateway.collectorId,409,'COLLECTOR_CHANGED','O recebedor mudou. Abra o checkout novamente.');
+        }
+      }
       let affiliateId='';if(body.affiliateId&&settings.affiliatesEnabled&&p.affiliateBp>0){key(body.affiliateId);const aff=await tx.get('profiles',body.affiliateId);assert(aff?.affiliate&&aff.status==='active'&&aff.completed,400,'AFFILIATE_INVALID','Indicação indisponível.');assert(![user.uid,p.sellerId].includes(body.affiliateId),400,'SELF_REFERRAL','A indicação deve ser de outra pessoa.');affiliateId=body.affiliateId;}
       const amounts=splitMoney(p.priceCents,settings.platformFeeBp,affiliateId?p.affiliateBp:0);
-      const order={id:orderId,productId:p.id,productTitle:p.title,sellerId:p.sellerId,buyerId:user.uid,affiliateId,members:[...new Set([user.uid,p.sellerId,affiliateId].filter(Boolean))],totalCents:p.priceCents,...amounts,feeBp:settings.platformFeeBp,affiliateBp:affiliateId?p.affiliateBp:0,paymentStatus:p.saleMode==='manual'?'manual_review':'awaiting_checkout',saleMode:p.saleMode,fulfillment:'new',inventoryState:'reserved',configRevision:settings.revision,client:['android','android-adm'].includes(body.client)?body.client:'web',returnTokenHash:hash(returnToken),liveMode:mpCredentials?.environment==='production',collectorId:connection?.collectorId||'',useSplit:!!connection&&seller.email?.toLowerCase()!==this.env.ADMIN_EMAIL?.toLowerCase(),createdAt:now(),updatedAt:now(),commissionCents:0,recognizedFeeCents:0};
+      const order={id:orderId,productId:p.id,productTitle:p.title,sellerId:p.sellerId,buyerId:user.uid,affiliateId,members:[...new Set([user.uid,p.sellerId,affiliateId].filter(Boolean))],totalCents:p.priceCents,...amounts,feeBp:settings.platformFeeBp,affiliateBp:affiliateId?p.affiliateBp:0,paymentStatus:p.saleMode==='manual'?'manual_review':'awaiting_checkout',saleMode:p.saleMode,fulfillment:'new',inventoryState:'reserved',configRevision:settings.revision,client:['android','android-adm'].includes(body.client)?body.client:'web',returnTokenHash:hash(returnToken),liveMode:gateway?.liveMode||false,collectorId:gateway?.collectorId||'',useSplit:gateway?.useSplit||false,...(gateway?{paymentProvider:gateway.provider,paymentMethod:method}:{}),createdAt:now(),updatedAt:now(),commissionCents:0,recognizedFeeCents:0};
       tx.set('orders',orderId,order);tx.set('orderKeys',idemId,{orderId});tx.set('products',p.id,{...p,stock:p.stock-1});
       this.notice(tx,`new_${orderId}`,p.saleMode==='manual'?'Negociação precisa de atendimento':'Pedido criado',p.title,['admin',user.uid,p.sellerId],orderId);this.audit(tx,user,'order.created',orderId);return {id:orderId,newOrder:order};
     });
-    if(result.newOrder?.saleMode==='online'){
-      try{const checkout=await this.mp.checkout(result.newOrder,connection.accessToken,returnToken);await this.store.transaction(async tx=>{const o=await tx.get('orders',orderId);tx.set('orders',orderId,{...o,...checkout,paymentStatus:o.paymentStatus==='awaiting_checkout'?'pending':o.paymentStatus,updatedAt:now()});});return {id:orderId,...checkout};}
-      catch(e){await this.store.transaction(async tx=>{const o=await tx.get('orders',orderId);tx.set('orders',orderId,{...o,checkoutError:true,updatedAt:now()});this.notice(tx,`checkout_${orderId}`,'Checkout precisa de revisão','Não foi possível confirmar a criação do checkout. Confira o pedido antes de repetir.',['admin',user.uid],orderId);});throw new AppError(502,'CHECKOUT_REVIEW',`Pedido ${orderId} registrado, mas o checkout precisa de revisão. Consulte Meus pedidos.`);}
-    }return {id:result.id};
+    return result.newOrder?.saleMode==='online'?this.startCheckout(result.newOrder,gateway,returnToken):{id:result.id};
   }
-  async settle(orderId,payment){
+  async settle(orderId,payment,provider='mercadopago'){
     return this.store.transaction(async tx=>{
       const o=await tx.get('orders',key(orderId));assert(o&&o.saleMode==='online',404,'NOT_FOUND','Pedido não encontrado.');
-      const transition=paymentTransition(o,payment);if(!transition){
+      assert((o.paymentProvider||'mercadopago')===provider,409,'PAYMENT_PROVIDER','O provedor não corresponde ao pedido.');
+      const transition=paymentTransition(o,payment);
+      if(provider==='stripe'&&transition&&o.paymentId===transition.paymentId&&o.paymentStatus===transition.paymentStatus&&o.refundedCents===transition.refundedCents){
+        const next={...o,paymentUpdatedAt:transition.paymentUpdatedAt,...(transition.receivedMethod?{receivedMethod:transition.receivedMethod}:{})};
+        tx.set('orders',o.id,next);
+        return next;
+      }
+      if(!transition){
         if(o.paymentId&&o.paymentId!==String(payment.id)&&payment.status==='approved'&&!(o.additionalPayments||[]).includes(String(payment.id))){
           const next={...o,needsAttention:true,additionalPayments:[...(o.additionalPayments||[]),String(payment.id)].slice(-20)};tx.set('orders',o.id,next);this.notice(tx,hash(`duplicate:${o.id}:${payment.id}`),'Possível pagamento em duplicidade','Confira o pedido e os pagamentos no provedor.',['admin',...o.members],o.id);return next;
         }return o;
       }
-      const p=await tx.get('products',o.productId),ledger=o.affiliateId?await tx.get('commissions',o.id):null;
+      const p=o.kind==='promotion'?null:await tx.get('products',o.productId),ledger=o.affiliateId?await tx.get('commissions',o.id):null;
       let inventoryState=o.inventoryState,attention=!!o.needsAttention;
       const paid=['paid','partially_refunded'].includes(transition.paymentStatus);
       if(paid&&inventoryState==='released'){if(p&&p.stock>0)tx.set('products',p.id,{...p,stock:p.stock-1});else attention=true;inventoryState='consumed';}
       else if(paid&&inventoryState==='reserved')inventoryState='consumed';
       else if(['cancelled','rejected'].includes(transition.paymentStatus)&&inventoryState==='reserved'){if(p)tx.set('products',p.id,{...p,stock:p.stock+1});inventoryState='released';}
-      const next={...o,...transition,inventoryState,needsAttention:attention};tx.set('orders',o.id,next);
+      const next={...o,...transition,inventoryState,needsAttention:attention,...(provider==='stripe'?{stripeSessionId:payment.id}:{})};tx.set('orders',o.id,next);
       if(o.affiliateId)tx.set('commissions',o.id,{...ledger,orderId:o.id,affiliateId:o.affiliateId,productTitle:o.productTitle,earnedCents:transition.commissionCents,paidCents:ledger?.paidCents||0,paymentStatus:transition.paymentStatus,updatedAt:now()});
       this.notice(tx,hash(`${o.id}:${transition.paymentId}:${transition.paymentUpdatedAt}:${transition.paymentStatus}`),'Pagamento atualizado',`${o.productTitle}: ${{paid:'pago',pending:'pendente',rejected:'recusado',cancelled:'cancelado',refunded:'estornado',partially_refunded:'estorno parcial',charged_back:'contestação',disputed:'em contestação'}[transition.paymentStatus]||transition.paymentStatus}.`,['admin',...o.members],o.id);
       return next;
@@ -143,10 +208,31 @@ export class Service {
   }
   safeOrder(order){const {returnTokenHash,...safe}=order;return safe;}
   async orderToken(order){
+    if(order.kind==='promotion'){
+      const central=await this.mp.credentials(),account=await this.mp.account(central.accessToken);
+      assert(String(account.id)===order.collectorId,409,'COLLECTOR_CHANGED','A conta de recebimento mudou. Revise este pedido no ADM.');
+      return central.accessToken;
+    }
     const seller=await this.store.get('profiles',order.sellerId);const ownerId=seller?.email?.toLowerCase()===this.env.ADMIN_EMAIL?.toLowerCase()?order.sellerId:'';
     const c=await this.mp.sellerCredentials(order.sellerId,ownerId);assert(c.collectorId===order.collectorId,409,'COLLECTOR_CHANGED','A conta de recebimento mudou. Revise este pedido no ADM.');return c.accessToken;
   }
-  async syncOrder(orderId){const o=await this.store.get('orders',key(orderId));assert(o,404,'NOT_FOUND','Pedido não encontrado.');if(o.saleMode!=='online')return o;const token=await this.orderToken(o),payments=await this.mp.findPayments(o,token);let result=o;for(const p of payments)result=await this.settle(o.id,p);return result;}
+  async syncOrder(orderId){
+    const o=await this.store.get('orders',key(orderId));assert(o,404,'NOT_FOUND','Pedido não encontrado.');if(o.saleMode!=='online')return o;
+    if(o.paymentProvider==='stripe'){
+      const payment=await this.stripe.payment(o);
+      return payment?this.settle(o.id,payment,'stripe'):o;
+    }
+    const token=await this.orderToken(o),payments=await this.mp.findPayments(o,token);let result=o;for(const p of payments)result=await this.settle(o.id,p);return result;
+  }
+  async stripeWebhook(request){
+    const event=await this.stripe.webhook(request);
+    if(!event)return {received:true,ignored:true};
+    const order=await this.store.get('orders',key(event.orderId));
+    assert(order?.paymentProvider==='stripe',404,'NOT_FOUND','Pedido da Stripe não encontrado.');
+    const payment=await this.stripe.payment(order,event.sessionId,event.eventType);
+    await this.settle(order.id,payment,'stripe');
+    return {received:true};
+  }
   async webhook(request,url){
     const dataId=url.searchParams.get('data.id');let orderId=url.searchParams.get('order');
     const c=await this.mp.credentials();assert(validWebhook({signature:request.headers.get('x-signature'),requestId:request.headers.get('x-request-id'),dataId,secret:c.webhookSecret}),401,'WEBHOOK_SIGNATURE','Assinatura inválida.');
@@ -160,6 +246,7 @@ export class Service {
   async manualUpdate(user,oid,body){
     requireAdmin(user);return this.store.transaction(async tx=>{
       const o=await tx.get('orders',key(oid));assert(o,404,'NOT_FOUND','Pedido não encontrado.');
+      assert(o.kind!=='promotion',409,'PROMOTION_ORDER','O pacote é gerenciado na área de promoções.');
       const p=await tx.get('products',o.productId),ledger=o.affiliateId?await tx.get('commissions',o.id):null;
       if(body.action==='confirm'){
         assert(o.saleMode==='manual'&&o.paymentStatus==='manual_review',409,'MANUAL_ONLY','A confirmação manual é exclusiva de negociações assistidas abertas.');
@@ -180,6 +267,8 @@ export class Service {
     const method=request.method;
     const imageRoute=path.match(/^\/images\/([\w-]+)$/);if(imageRoute&&method==='GET')return this.images.read(imageRoute[1]);
     if(path==='/webhooks/mercadopago'&&method==='POST')return this.webhook(request,url);
+    if(path==='/webhooks/stripe'&&method==='POST')return this.stripeWebhook(request);
+    if(path==='/checkout/redirect'&&method==='GET')return this.commerce.followCheckout(url.searchParams.get('token'));
     if(path==='/oauth/mercadopago/callback'&&method==='GET'){
       await this.mp.oauthFinish(url.searchParams.get('code'),url.searchParams.get('state'));return {redirect:`${this.env.APP_URL}/?connected=mercadopago#vendas`};
     }
@@ -194,20 +283,39 @@ export class Service {
     }
     if(path==='/catalog'&&method==='GET'){
       const cfg=await this.settings();if(!cfg.marketplaceEnabled)return {items:[],nextCursor:null};
-      const result=await this.store.list('products',[['status','==','published']],url.searchParams.get('cursor')||'');return {...result,items:result.items.map(p=>this.publicProduct(p))};
+      const cursor=url.searchParams.get('cursor')||'';
+      const result=await this.store.list('products',[['status','==','published']],cursor);
+      const flags=await this.commerce.settings();
+      const extra=!cursor&&flags.promotionsEnabled?await this.store.list('products',[['promotion.endsAt','>',now()]],'',100):{items:[]};
+      const listings=await this.commerce.decorateListings([...new Map([...result.items,...extra.items.filter(item=>item.status==='published')].map(item=>[item.id,item])).values()]);
+      const pageIds=new Set(result.items.map(item=>item.id));
+      return {...result,items:listings.filter(item=>item.sponsored||pageIds.has(item.id))};
     }
-    const catalogItem=path.match(/^\/catalog\/([\w-]{1,128})$/);
+    const catalogItem=path.match(/^\/catalog\/([\w-]{1,128})(?:\/(link|checkout))?$/);
     if(catalogItem&&method==='GET'){
       const cfg=await this.settings();
       assert(cfg.marketplaceEnabled,404,'NOT_FOUND','Anúncio indisponível.');
       const product=await this.store.get('products',catalogItem[1]);
       assert(product?.status==='published',404,'NOT_FOUND','Anúncio indisponível.');
-      return this.publicProduct(product);
+      if(catalogItem[2]==='link'){
+        assert(product.listingUrl,404,'NOT_FOUND','O anúncio não possui link externo.');
+        return {redirect:https(product.listingUrl)};
+      }
+      if(catalogItem[2]==='checkout'){
+        const seller=await this.store.get('profiles',product.sellerId);
+        const options=product.saleMode==='online'&&product.stock>0&&seller?.status==='active'
+          ? await this.commerce.paymentOptions(cfg,{sellerId:product.sellerId,platform:!!seller.email&&seller.email.toLowerCase()===this.env.ADMIN_EMAIL?.toLowerCase()}) : [];
+        return {product:this.publicProduct(product),options};
+      }
+      return (await this.commerce.decorateListings([product]))[0];
     }
     if(path==='/news'&&method==='GET')return this.store.list('news',[['published','==',true]],url.searchParams.get('cursor')||'');
     if(path==='/projects'&&method==='GET'){const cfg=await this.settings();if(!cfg.projectsEnabled)return {items:[],nextCursor:null};return this.store.list('projects',[['status','==','published']],url.searchParams.get('cursor')||'');}
-    const user=await this.user(request),cfg=await this.settings();
-    if(path==='/me'&&method==='GET')return {user,settings:cfg,sellerConnected:!!await this.store.get('privateSellers',user.uid)};
+    const user=await this.user(request,path==='/me'&&method==='GET'?url.searchParams.get('convite'):undefined),cfg=await this.settings();
+    if(path==='/me'&&method==='GET'){
+      const sellerConnections=await Promise.all([this.store.get('privateSellers',user.uid),this.store.get('privateStripeSellers',user.uid)]);
+      return {user,settings:cfg,sellerConnected:!!sellerConnections[0],stripeSellerConnected:!!sellerConnections[1],commerce:this.commerce.flags(await this.commerce.settings())};
+    }
     if(path==='/profile'&&method==='PUT'){
       const input=profileInput(body,cfg);await this.store.transaction(async tx=>{const p=await tx.get('profiles',user.uid);assert(p?.status==='active',403,'SUSPENDED','Conta desativada.');tx.set('profiles',user.uid,{...p,...input,updatedAt:now()});});return {saved:true};
     }
@@ -221,11 +329,32 @@ export class Service {
     if((m=path.match(/^\/products\/([\w-]+)$/))&&method==='PUT')return this.saveProduct(user,body,m[1]);
     if(path==='/orders'&&method==='POST')return this.createOrder(user,body,request.headers.get('idempotency-key'));
     if(path==='/orders'&&method==='GET')return this.store.list('orders',[['members','array-contains',user.uid]],url.searchParams.get('cursor')||'').then(r=>({...r,items:r.items.map(o=>this.safeOrder(o))}));
+    if((m=path.match(/^\/orders\/([\w-]+)\/launch$/))&&method==='POST')return this.commerce.launchOrder(user,m[1]);
     if((m=path.match(/^\/orders\/([\w-]+)(\/sync)?$/))){
       const o=await this.store.get('orders',m[1]);assert(o&&(o.members.includes(user.uid)||user.isAdmin),404,'NOT_FOUND','Pedido não encontrado.');
       if(method==='POST'&&m[2]){await this.limit(user.uid,'payment-sync',8);return this.safeOrder(await this.syncOrder(o.id));}if(method==='GET'&&!m[2])return this.safeOrder(o);
     }
     if(path==='/commissions'&&method==='GET')return this.store.list('commissions',[['affiliateId','==',user.uid]],url.searchParams.get('cursor')||'');
+    if(path==='/promotion-plans'&&method==='GET'){
+      if(!(await this.commerce.settings()).promotionsEnabled||!cfg.marketplaceEnabled)return {items:[],nextCursor:null};
+      return this.store.list('promotionPlans',[['enabled','==',true]],url.searchParams.get('cursor')||'');
+    }
+    if((m=path.match(/^\/promotion-plans\/([\w-]+)\/checkout$/))&&method==='GET'){
+      const plan=await this.store.get('promotionPlans',key(m[1]));
+      assert(plan?.enabled&&(await this.commerce.settings()).promotionsEnabled&&cfg.marketplaceEnabled,404,'NOT_FOUND','Pacote indisponível.');
+      return {plan,options:await this.commerce.paymentOptions(cfg,{platform:true})};
+    }
+    if(path==='/promotion-orders'&&method==='GET'){
+      const orders=await this.store.list('orders',[['promotionBuyerId','==',user.uid]],url.searchParams.get('cursor')||'');
+      return {...orders,items:orders.items.map(order=>this.safeOrder(order))};
+    }
+    if(path==='/promotion-orders'&&method==='POST')return this.commerce.purchasePlan(user,cfg,body,request.headers.get('idempotency-key'));
+    if((m=path.match(/^\/products\/([\w-]+)\/promotion$/))&&method==='POST')return this.commerce.requestPromotion(user,cfg,m[1],body.purchaseId);
+    if(path==='/invites/link'&&method==='POST')return this.commerce.inviteLink(user,cfg);
+    if(path==='/invites'&&method==='GET'){
+      const [config,link,rewards]=await Promise.all([this.commerce.settings(),this.store.get('inviteOwners',user.uid),this.store.list('invitationRewards',[['inviterId','==',user.uid]],url.searchParams.get('cursor')||'')]);
+      return {enabled:config.invitesEnabled,rewardCents:config.inviteRewardCents,code:link?.code||'',nextCursor:rewards.nextCursor,items:rewards.items.map(({amountCents,state,createdAt,paidAt})=>({amountCents,state,createdAt,paidAt}))};
+    }
     if(path==='/seller/connect'&&method==='POST'){ready(user,cfg);assert(user.seller,403,'SELLER_REQUIRED','Ative seu perfil de vendedor.');return {url:await this.mp.oauthStart(user)};}
     if(path==='/project-requests'&&method==='POST'){
       ready(user,cfg);assert(cfg.projectsEnabled,409,'PROJECTS_DISABLED','Projetos não habilitados.');const p=await this.store.get('projects',key(body.projectId));assert(p?.status==='published',404,'NOT_FOUND','Projeto indisponível.');
@@ -233,6 +362,25 @@ export class Service {
     }
     if(!path.startsWith('/admin/'))throw new AppError(404,'NOT_FOUND','Operação não encontrada.');
     requireAdmin(user);
+    if(path==='/admin/commerce'&&method==='GET'){
+      this.owner(user);
+      return {config:await this.commerce.settings(),stripe:{card:this.stripe.configured('stripe-card'),pix:this.stripe.configured('stripe-pix'),live:this.stripe.live()}};
+    }
+    if(path==='/admin/commerce'&&method==='PUT')return this.commerce.saveSettings(user,body);
+    if(path==='/admin/promotion-plans'&&method==='GET'){this.owner(user);return this.store.list('promotionPlans',[],url.searchParams.get('cursor')||'');}
+    if(path==='/admin/promotion-plans'&&method==='POST')return this.commerce.savePlan(user,body);
+    if((m=path.match(/^\/admin\/promotion-plans\/([\w-]+)$/))&&method==='PUT')return this.commerce.savePlan(user,body,m[1]);
+    if(path==='/admin/promotions'&&method==='GET'){this.owner(user);return this.store.list('products',[['promotion.state','in',['pending','active','paused']]],url.searchParams.get('cursor')||'');}
+    if((m=path.match(/^\/admin\/products\/([\w-]+)\/promotion$/))&&method==='PUT')return this.commerce.managePromotion(user,m[1],body);
+    if(path==='/admin/invites'&&method==='GET'){
+      this.owner(user);
+      const rewards=await this.store.list('invitationRewards',[],url.searchParams.get('cursor')||'',50);
+      const uids=[...new Set(rewards.items.flatMap(record=>[record.inviterId,record.inviteeId]))];
+      const names=new Map(await Promise.all(uids.map(async uid=>[uid,(await this.store.get('profiles',uid))?.fullName||''])));
+      return {...rewards,items:rewards.items.map(item=>({...item,inviterName:names.get(item.inviterId),inviteeName:names.get(item.inviteeId)}))};
+    }
+    if((m=path.match(/^\/admin\/invites\/([\w-]+)$/))&&method==='PUT')return this.commerce.manageReward(user,m[1],body);
+    if((m=path.match(/^\/admin\/users\/([\w-]+)\/stripe$/))&&method==='PUT')return this.commerce.stripeForSeller(user,m[1],body.accountId);
     if(path==='/admin/settings'&&method==='PUT')return this.saveSettings(user,body);
     if(path==='/admin/integrations'&&method==='GET')return this.integrations(user);
     if(path==='/admin/integrations/mercadopago'&&method==='PUT')return this.saveIntegration(user,body);

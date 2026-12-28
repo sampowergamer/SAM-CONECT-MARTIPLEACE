@@ -33,7 +33,8 @@ export function productInput(data,settings){
   const gallery=data.images ?? [data.image];
   assert(Array.isArray(gallery)&&gallery.length<=10,400,'IMAGE_LIMIT','Escolha até 10 fotos.');
   const images=gallery.map(image).filter(Boolean);
-  return {title:text(data.title,3,120),description:text(data.description,10,6000),category,priceCents:integer(data.priceCents,100),affiliateRequested:data.affiliateRequested===true,images,saleMode:data.saleMode,stock:integer(data.stock,0,1000000)};
+  const listingUrl=data.listingUrl===undefined?{}:{listingUrl:https(text(data.listingUrl,0,2048))};
+  return {title:text(data.title,3,120),description:text(data.description,10,6000),category,priceCents:integer(data.priceCents,100),affiliateRequested:data.affiliateRequested===true,images,saleMode:data.saleMode,stock:integer(data.stock,0,1000000),...listingUrl};
 }
 export function splitMoney(total,feeBp,affiliateBp){
   integer(total,0);integer(feeBp,0,10000);integer(affiliateBp,0,10000);
@@ -63,6 +64,10 @@ export function validWebhook({signature,requestId,dataId,secret}){
   const expected=createHmac('sha256',secret).update(manifest).digest();
   return timingSafeEqual(expected,Buffer.from(fields.v1,'hex'));
 }
+const receivedMethods=new Map([
+  ['credit_card','credit'],['debit_card','debit'],['prepaid_card','prepaid'],['card','card'],
+  ['account_money','balance'],['bank_transfer','transfer'],
+]);
 export function paymentTransition(order,payment){
   assert(String(payment.external_reference)===order.id,409,'PAYMENT_REFERENCE','Pagamento não corresponde ao pedido.');
   assert(payment.currency_id==='BRL'&&Math.round(Number(payment.transaction_amount)*100)===order.totalCents,409,'PAYMENT_AMOUNT','Valor ou moeda não corresponde ao pedido.');
@@ -80,13 +85,14 @@ export function paymentTransition(order,payment){
   const remaining=['paid','partially_refunded'].includes(state)?order.totalCents-refundedCents:0;
   const commissionCents=Math.floor(order.affiliateCents*remaining/order.totalCents);
   const feeCents=Math.floor(order.platformCents*remaining/order.totalCents);
-  if(order.paymentId===pid&&order.paymentUpdatedAt===updated&&order.paymentStatus===state&&order.refundedCents===refundedCents)return null;
-  return {paymentId:pid,paymentStatus:state,paymentUpdatedAt:updated,refundedCents,commissionCents,recognizedFeeCents:feeCents,updatedAt:now()};
+  const receivedMethod=payment.payment_method_id==='pix'?'pix':receivedMethods.get(payment.payment_type_id);
+  if(order.paymentId===pid&&order.paymentUpdatedAt===updated&&order.paymentStatus===state&&order.refundedCents===refundedCents&&(!receivedMethod||order.receivedMethod===receivedMethod))return null;
+  return {paymentId:pid,paymentStatus:state,paymentUpdatedAt:updated,refundedCents,commissionCents,recognizedFeeCents:feeCents,...(receivedMethod?{receivedMethod}:{}),updatedAt:now()};
 }
 export const providerRegistry=[
   {id:'firebase',kind:'database',name:'Firebase',implemented:true,capabilities:['Autenticação','Leitura','Gravação'],description:'Base central desta versão. Alteração do projeto exige migração e configuração do servidor.'},
   {id:'mercadopago',kind:'payment',name:'Mercado Pago',implemented:true,capabilities:['Checkout Pro','Webhook assinado','OAuth vendedor','Split 1:1'],description:'Teste de autenticação separado da homologação de pagamentos.'},
-  {id:'stripe',kind:'payment',name:'Stripe',implemented:false,capabilities:[],description:'Requer um conector adicional.'},
+  {id:'stripe',kind:'payment',name:'Stripe',implemented:true,capabilities:['Checkout','Cartão','Pix','Webhook assinado','Stripe Connect'],description:'Configurável nos controles de Pagamentos.'},
   {id:'asaas',kind:'payment',name:'Asaas',implemented:false,capabilities:[],description:'Requer um conector adicional.'},
   {id:'other-database',kind:'database',name:'Outro banco de dados',implemented:false,capabilities:[],description:'Requer adaptador, cópia dos dados e validação antes da troca.'}
 ];

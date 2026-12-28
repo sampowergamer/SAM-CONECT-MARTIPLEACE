@@ -33,7 +33,7 @@ export function filterProducts(products, {category, query, order}) {
     && searchText(`${product.title} ${product.description}`).includes(needle));
   if (order === 'price-asc') return matches.sort((a,b) => a.priceCents-b.priceCents);
   if (order === 'price-desc') return matches.sort((a,b) => b.priceCents-a.priceCents);
-  return matches.sort((a,b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  return matches.sort((a,b) => Number(Boolean(b.sponsored))-Number(Boolean(a.sponsored))||(b.createdAt || '').localeCompare(a.createdAt || ''));
 }
 
 function searchText(value) {
@@ -62,7 +62,7 @@ export function storefrontResults(products, options) {
   if (visible.length) {
     cards = `<div class="store-grid">${visible.map(product => `<article class="store-card">
       <a href="#${esc(productRoute(product.id))}">
-        <div class="store-card-image">${productImage(product)}${product.stock ? '' : '<span class="store-stock">Sem estoque</span>'}</div>
+        <div class="store-card-image">${productImage(product)}${product.sponsored?'<span class="store-sponsored">Patrocinado</span>':''}${product.stock ? '' : '<span class="store-stock">Sem estoque</span>'}</div>
         <div class="store-card-content">
           <span class="store-card-category">${esc(product.category)}</span>
           <h3>${esc(product.title)}</h3>
@@ -79,7 +79,7 @@ export function storefrontResults(products, options) {
   return {heading,count,cards};
 }
 
-export function storefrontHome(products, {categories, filters, affiliatesEnabled, user}) {
+export function storefrontHome(products, {categories, filters, affiliatesEnabled, user, nextCursor, invited}) {
   const results = storefrontResults(products,{filters,affiliatesEnabled,user});
   return `<form class="store-search" role="search" data-store-search>
     <label for="store-query" class="visually-hidden">Buscar no marketplace</label>
@@ -99,6 +99,7 @@ export function storefrontHome(products, {categories, filters, affiliatesEnabled
     <div class="store-category-list">${categoryTiles(categories,filters.category)}</div>
   </section>
   ${user && !user.completed ? `<div class="store-profile-reminder"><span>Complete seu perfil para comprar ou anunciar.</span><a href="#perfil">Completar cadastro</a></div>` : ''}
+  ${invited&&!user?`<div class="store-profile-reminder"><span>Você abriu um link de convite para o marketplace.</span>${button('Criar conta','signup','secondary small')}</div>`:''}
   <section id="store-results" class="store-results" tabindex="-1" aria-labelledby="store-results-title">
     <div class="store-results-heading">
       <div><h2 id="store-results-title">${esc(results.heading)}</h2><span id="store-results-count" role="status">${results.count}</span></div>
@@ -107,6 +108,7 @@ export function storefrontHome(products, {categories, filters, affiliatesEnabled
       </label>
     </div>
     <div id="store-cards">${results.cards}</div>
+    ${nextCursor?'<div class="row gap-top"><button class="button secondary" type="button" data-action="more-catalog">Carregar mais anúncios</button></div>':''}
   </section>`;
 }
 
@@ -125,17 +127,18 @@ export function storefrontProduct(product, affiliatesEnabled) {
           `<button type="button" data-action="view-store-photo" data-id="${index}" aria-label="Ver foto ${index+1}" aria-pressed="${index===0}"><img src="${esc(url)}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}
       </section>
       <div class="store-product-info">
-        <span class="store-card-category">${esc(product.category)}</span>
+        <span class="store-card-category">${esc(product.category)}${product.sponsored?' · Patrocinado':''}</span>
         <h1>${esc(product.title)}</h1>
         <p class="store-product-price">${money(product.priceCents)}</p>
         <div class="store-product-facts">
-          <span>${icon('wallet')}${manual ? 'Negociação com atendimento' : 'Pagamento pelo Mercado Pago'}</span>
+          <span>${icon('wallet')}${manual ? 'Negociação com atendimento' : 'Pagamento online'}</span>
           <span>${icon('package')}${product.stock ? `${Number(product.stock)} em estoque` : 'Sem estoque'}</span>
         </div>
         <div class="store-product-description"><h2>Sobre o anúncio</h2><p>${esc(product.description)}</p></div>
         <div class="store-purchase">
           <button class="button" type="button" data-action="buy" data-id="${esc(product.id)}" ${product.stock ? '' : 'disabled'}>${icon('bag')}${product.stock ? manual ? 'Tenho interesse' : 'Comprar' : 'Indisponível'}</button>
           ${hasCommission ? `<button class="button secondary" type="button" data-action="affiliate-link" data-id="${esc(product.id)}">${icon('users')}Obter link de indicação</button><small>${pct(product.affiliateBp)} por venda confirmada</small>` : ''}
+          ${product.listingUrl?`<button class="button secondary" type="button" data-action="listing-link" data-id="${esc(product.id)}">${icon('external')}Link do anunciante</button>`:''}
         </div>
       </div>
     </article>`;

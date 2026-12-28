@@ -10,8 +10,8 @@ export function createHandler({env=process.env,service:provided}={}){
       const publicConfig={apiKey:env.FIREBASE_API_KEY||'',authDomain:env.FIREBASE_AUTH_DOMAIN||'',projectId:env.FIREBASE_PROJECT_ID||'',appId:env.FIREBASE_APP_ID||''};
       const configured=!!(publicConfig.apiKey&&publicConfig.authDomain&&publicConfig.projectId&&publicConfig.appId&&(env.FIREBASE_SERVICE_ACCOUNT_JSON||env.GOOGLE_APPLICATION_CREDENTIALS)&&env.ADMIN_EMAIL&&env.APP_URL);
       if(path==='/bootstrap'&&request.method==='GET'){
-        let settings=defaults;if(configured||provided){const services=provided?null:firebaseServices(env),service=provided||new Service(new FirestoreStore(services.db),services.auth,env);settings=await service.settings();}
-        return new Response(JSON.stringify({configured:configured||!!provided,firebase:publicConfig,settings,version:'0.1.0'}),{headers});
+        let settings=defaults,commerce={};if(configured||provided){const services=provided?null:firebaseServices(env),service=provided||new Service(new FirestoreStore(services.db),services.auth,env);settings=await service.settings();commerce=service.commerce.flags(await service.commerce.settings());}
+        return new Response(JSON.stringify({configured:configured||!!provided,firebase:publicConfig,settings,commerce,version:'0.1.5'}),{headers});
       }
       assert(configured||provided,503,'SETUP_REQUIRED','Configure o Firebase e as variáveis do servidor para iniciar a plataforma.');
       if(!['GET','HEAD'].includes(request.method)&&!path.startsWith('/webhooks/')){

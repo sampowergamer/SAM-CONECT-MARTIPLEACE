@@ -23,7 +23,9 @@ export class FirestoreStore {
   async list(table,filters=[],cursor='',limit=100){
     let q=this.root.collection(key(table));for(const [f,op,v] of filters)q=q.where(f,op,v);
     const chronological=['notifications','audit'].includes(table);
-    if(chronological)q=q.orderBy('createdAt','desc');
+    const range=filters.find(([,op])=>['>','>=','<','<='].includes(op));
+    if(range)q=q.orderBy(range[0]);
+    else if(chronological)q=q.orderBy('createdAt','desc');
     q=q.orderBy(FieldPath.documentId(),chronological?'desc':'asc');
     if(cursor){const last=await this.ref(table,key(cursor)).get();if(last.exists)q=q.startAfter(last);}
     const snap=await q.limit(limit+1).get(),items=snap.docs.slice(0,limit).map(d=>({...d.data(),id:d.id}));

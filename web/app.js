@@ -4,10 +4,14 @@ import {
   productPhotos, productRoute, productIdFromRoute, storefrontHeader, storefrontHome,
   storefrontProduct, storefrontProfile, storefrontResults
 } from './storefront.js';
+import {
+  adminCommercePage, checkoutReview, invitesPage, manageInviteForm, managePromotionForm, orderPaymentLabel, planForm,
+  promoteForm, promotionLabel, promotionsPage
+} from './commerce.js';
 import {esc,money,date,pct,cents,decimal,icon,badge,empty,button,field,area,select,check,title} from './ui.js';
 
 const app=document.querySelector('#app'),modal=document.querySelector('#modal');
-const state={configured:false,cfg:{},user:null,auth:null,mode:sessionStorage.getItem('sam.mode')||'user',data:{},notifications:[],epoch:0,sellerConnected:false,bootError:''};
+const state={configured:false,cfg:{},commerce:{},user:null,auth:null,mode:sessionStorage.getItem('sam.mode')||'user',data:{},notifications:[],epoch:0,sellerConnected:false,bootError:''};
 const isNative=()=>!!window.SamNative;
 const adminApp=()=>isNative()&&window.SamNative.isAdminApp();
 const checked=(f,n)=>f.elements[n]?.checked===true;
@@ -16,6 +20,8 @@ const admin=()=>state.user?.isAdmin&&state.mode==='admin';
 const owner=()=>state.user?.isOwner;
 const initialsFor=user=>((user?.fullName||'Minha Conta').trim()||'Minha Conta').split(/\s+/).slice(0,2).map(word=>word[0]).join('').toUpperCase();
 const filters={query:'',category:'',order:'recent'};
+const reviewRoute=(route,prefix)=>route.startsWith(prefix+'/')&&/^[\w-]{1,128}$/.test(route.slice(prefix.length+1))?route.slice(prefix.length+1):'';
+const checkoutClient=()=>isNative()?adminApp()?'android-adm':'android':'web';
 const productBadge=s=>s==='pending'?'<span class="status warn">Aguardando aprovação</span>':badge(s);
 const link=(label,route)=>`<a class="button secondary" href="#${route}">${label}</a>`;
 const toast=(message,error=false)=>{const el=document.createElement('div');el.className='toast'+(error?' error':'');el.textContent=message;document.querySelector('#toasts').append(el);setTimeout(()=>el.remove(),8500);};
@@ -39,13 +45,15 @@ function bottomNavigation(route,isAdmin){
 function chrome(){
   const isAdmin=Boolean(admin()),user=state.user;
   const route=location.hash.slice(1)||'explorar';
-  const activeRoute=productIdFromRoute(route)?'explorar':route;
+  const activeRoute=productIdFromRoute(route)||reviewRoute(route,'checkout')?'explorar':reviewRoute(route,'pacote')?'vendas':route;
   const menu=isAdmin
     ? [['central','Visão geral','home'],['catalogo','Catálogo','grid'],['pedidos-adm','Pedidos','bag'],
       ...(owner()?[['pessoas','Pessoas','users'],['repasses','Comissões','wallet']]:[]),['novidades-adm','Novidades','news'],
-      ...(owner()?[['projetos-adm','Projetos','building'],['integracoes','Integrações','plug'],['configuracoes','Configurações','settings'],['historico','Histórico','history']]:[])]
+      ...(owner()?[['projetos-adm','Projetos','building'],['integracoes','Integrações','plug'],['comercial','Promoções e pagamentos','trend'],['configuracoes','Configurações','settings'],['historico','Histórico','history']]:[])]
     : [['explorar','Vitrine','home'],['pedidos','Meus pedidos','bag'],['vendas','Quero vender','package'],
-      ['afiliados','Quero indicar','users'],...(state.cfg.projectsEnabled?[['projetos','Projetos','building']]:[]),
+      ['afiliados','Quero indicar','users'],
+      ...(state.commerce.invitesEnabled?[['convites','Convidar e ganhar','users']]:[]),
+      ...(state.commerce.promotionsEnabled?[['promocoes','Promover anúncios','trend']]:[]),...(state.cfg.projectsEnabled?[['projetos','Projetos','building']]:[]),
       ['novidades','Novidades','news'],['perfil','Meu perfil','person']];
   const topbar=isAdmin
     ? `<header class="topbar">
@@ -67,7 +75,7 @@ function chrome(){
       <a class="brand" href="#${isAdmin?'central':'explorar'}"><img src="/logo.svg" alt=""><div><strong>${esc(state.cfg.brand||'SAM CONECTA')}</strong><small>${isAdmin?'Central de administração':'Marketplace'}</small></div></a>
       <div class="nav-label">${isAdmin?'ADMINISTRAÇÃO':'MINHA CONTA'}</div>
       <nav class="nav" aria-label="Outras páginas">${menu.map(([id,label,symbol])=>`<a href="#${id}" class="${activeRoute===id?'active':''}">${icon(symbol)}${label}</a>`).join('')}</nav>
-      ${isAdmin&&owner()?`<div class="sidebar-footer"><div class="server-badge"><span class="dot ${state.configured?'ok':''}"></span>${state.configured?'Central configurada':'Aguardando configuração'}</div><small>Versão 0.1.0 · revisão ${Number(state.cfg.revision||0)}</small><div class="gap-top"><a href="#implantacao">Ajuda e implantação</a></div></div>`:''}
+      ${isAdmin&&owner()?`<div class="sidebar-footer"><div class="server-badge"><span class="dot ${state.configured?'ok':''}"></span>${state.configured?'Central configurada':'Aguardando configuração'}</div><small>Versão ${esc(state.version)} · revisão ${Number(state.cfg.revision||0)}</small><div class="gap-top"><a href="#implantacao">Ajuda e implantação</a></div></div>`:''}
       ${!isAdmin&&(isNative()||user)?`<div class="sidebar-footer row">${isNative()?button('Atualizar página','reload','secondary small'):''}${user?button('Sair da conta','logout','secondary small'):''}</div>`:''}
     </aside>
     <div class="nav-backdrop" data-action="menu"></div>
@@ -94,6 +102,7 @@ const noLogin=()=>empty('Entre para continuar','Use sua conta para acompanhar pe
 async function route(){
   const epoch=++state.epoch,r=location.hash.slice(1)||'explorar';
   const linkedProduct=productIdFromRoute(r);
+  const checkoutProduct=reviewRoute(r,'checkout'),checkoutPlan=reviewRoute(r,'pacote');
   chrome();const root=document.querySelector('#content');root.innerHTML='<div class="loading"><span class="spinner"></span>Carregando a central…</div>';
   if(adminApp()&&state.user&&!state.user.isAdmin){root.innerHTML=empty('Conta sem acesso administrativo','Entre com a conta proprietária ou uma conta autorizada.',button('Trocar conta','logout'),'shield');return;}
   if(!state.configured){root.innerHTML=empty('Plataforma indisponível','Tente novamente em instantes.',button('Atualizar','refresh'),'info');return;}
@@ -112,15 +121,29 @@ async function route(){
       html=product?storefrontProduct(product,state.cfg.affiliatesEnabled)
         : empty('Anúncio indisponível','Explore os anúncios publicados no marketplace.',link('Voltar à vitrine','explorar'));
     }
+    else if(checkoutProduct){
+      const {product,options}=await api('/catalog/'+checkoutProduct+'/checkout',{anonymous:true});
+      html=checkoutReview({item:product,options,kind:'product',user:state.user,brand:state.cfg.brand});
+    }
     else if(r==='central'&&admin())html=await dashboard();
     else if(r==='implantacao'&&owner()&&admin())html=title('Como colocar sua central no ar','A configuração inicial conecta os aplicativos à sua plataforma.')+setupPage();
     else if(r==='implantacao')html=empty('Página indisponível','Volte ao catálogo para continuar.',link('Explorar produtos','explorar'),'info');
     else if(!state.user)html=noLogin();
     else if(r==='perfil')html=storefrontProfile(state.user,state.cfg,initialsFor(state.user));
     else if(r==='vendas')html=await salesPage();
+    else if(r==='convites')html=invitesPage(await inviteSummary(),location.origin);
+    else if(r==='promocoes'){
+      const [plans,orders]=await Promise.all([collection('/promotion-plans'),collection('/promotion-orders')]);
+      html=promotionsPage(plans,orders,state.commerce.promotionsEnabled);
+    }
+    else if(checkoutPlan){
+      const {plan,options}=await api('/promotion-plans/'+checkoutPlan+'/checkout');
+      html=checkoutReview({item:plan,options,kind:'promotion',user:state.user,brand:state.cfg.brand});
+    }
     else if(r==='afiliados')html=await affiliatePage();
     else if(r==='pedidos'||r==='pedidos-adm'&&admin())html=await ordersPage(r==='pedidos-adm');
     else if(r==='integracoes'&&owner()&&admin())html=await integrationsPage();
+    else if(r==='comercial'&&owner()&&admin())html=await commerceAdmin();
     else if(r==='configuracoes'&&owner()&&admin())html=settingsPage();
     else if(r==='pessoas'&&owner()&&admin())html=await usersPage();
     else if(r==='repasses'&&owner()&&admin())html=await payoutsPage();
@@ -131,26 +154,81 @@ async function route(){
     if(epoch!==state.epoch)return;root.innerHTML=html;
   }catch(e){if(epoch===state.epoch)root.innerHTML=title('Não foi possível carregar','Confira a conexão com a sua central.')+empty('Operação indisponível',e.message,button('Tentar novamente','refresh'),'info');}
 }
-function setupPage(){return `<div class="grid two"><section class="panel"><div class="panel-head"><h2>Configuração inicial</h2>${badge('draft')}</div><ol class="checklist"><li>Envie a pasta do projeto ao GitHub e importe o repositório na Netlify.</li><li>Crie um projeto Firebase exclusivo e ative Authentication, Google, e-mail/senha e Firestore.</li><li>Preencha as variáveis de <code>.env.example</code> na Netlify e publique novamente.</li><li>Entre com o e-mail proprietário verificado para abrir o ADM.</li><li>Publique seus termos e sua privacidade em Configurações.</li><li>Cadastre o Mercado Pago em Integrações, teste e homologue uma compra.</li><li>Nos APKs, informe a mesma URL HTTPS publicada.</li></ol><p class="setup-footer">O ZIP inclui o guia completo para Firebase, GitHub, Netlify, Mercado Pago e Android.</p></section><section class="panel"><h2>Uma regra para todos os canais</h2><p>O servidor valida cada operação. O painel web e o ADM do celular consultam essa mesma regra, e o usuário recebe o resultado autorizado.</p><div class="callout"><h3>Conexão verificada por capacidade</h3><p>O teste informa se a API respondeu, autenticou e quais operações foram verificadas. Uma resposta positiva de login não comprova um pagamento completo.</p></div><div class="callout"><h3>Novos serviços por conectores</h3><p>Firebase e Mercado Pago estão implementados nesta versão. Outros bancos e pagamentos precisam de adaptadores. Uma troca de banco também precisa levar os dados existentes.</p></div><div class="callout"><h3>Aplicativos ligados à central</h3><p>As configurações são atualizadas a cada 20 segundos com a tela aberta. Cada comando também é conferido pelo servidor, mesmo se a tela ainda estiver desatualizada.</p></div></section></div>`;}
+function setupPage(){return `<div class="grid two"><section class="panel"><div class="panel-head"><h2>Configuração inicial</h2>${badge('draft')}</div><ol class="checklist"><li>Envie a pasta do projeto ao GitHub e importe o repositório na Netlify.</li><li>Crie um projeto Firebase exclusivo e ative Authentication, Google, e-mail/senha e Firestore.</li><li>Preencha as variáveis de <code>.env.example</code> na Netlify e publique novamente.</li><li>Entre com o e-mail proprietário verificado para abrir o ADM.</li><li>Publique seus termos e sua privacidade em Configurações.</li><li>Cadastre o Mercado Pago em Integrações, teste e homologue uma compra.</li><li>Nos APKs, informe a mesma URL HTTPS publicada.</li></ol><p class="setup-footer">O ZIP inclui o guia completo para Firebase, GitHub, Netlify, Mercado Pago e Android.</p></section><section class="panel"><h2>Uma regra para todos os canais</h2><p>O servidor valida cada operação. O painel web e o ADM do celular consultam essa mesma regra, e o usuário recebe o resultado autorizado.</p><div class="callout"><h3>Conexão verificada por capacidade</h3><p>O teste informa se a API respondeu, autenticou e quais operações foram verificadas. Uma resposta positiva de login não comprova um pagamento completo.</p></div><div class="callout"><h3>Novos serviços por conectores</h3><p>Firebase, Mercado Pago e Stripe estão disponíveis. Outros bancos e pagamentos precisam de adaptadores. Uma troca de banco também precisa levar os dados existentes.</p></div><div class="callout"><h3>Aplicativos ligados à central</h3><p>As configurações são atualizadas a cada 20 segundos com a tela aberta. Cada comando também é conferido pelo servidor, mesmo se a tela ainda estiver desatualizada.</p></div></section></div>`;}
 async function catalogPage(moderation=false){
   if(moderation&&!admin())throw new Error('Entre como administrador.');
-  const products=await collection(moderation?'/admin/products':'/catalog');state.data.catalog=products;
+  const path=moderation?'/admin/products':'/catalog';
+  const page=await api(path);
+  const products=page.items;
+  state.data.catalog=products;
+  state.data.catalogCursor=page.nextCursor;
+  state.data.catalogPath=path;
   if(!moderation){
     const categories=state.cfg.categories;
     if(!categories.includes(filters.category))filters.category='';
-    return storefrontHome(products,{categories,filters,affiliatesEnabled:state.cfg.affiliatesEnabled,user:state.user});
+    return storefrontHome(products,{
+      categories,filters,affiliatesEnabled:state.cfg.affiliatesEnabled,user:state.user,nextCursor:page.nextCursor,
+      invited:state.commerce.invitesEnabled&&Boolean(sessionStorage.getItem('sam.invite')),
+    });
   }
   return title('Seu catálogo','Revise produtos e controle a publicação na rede.',button('Adicionar produto','new-product'))
-    + `<div class="catalog-tools"><div class="search">${icon('search')}<input class="input" id="product-search" placeholder="Buscar por produto ou descrição" aria-label="Buscar produtos"></div><select class="filter" id="category-filter" aria-label="Categoria"><option value="">Todas as categorias</option>${state.cfg.categories.map(c=>`<option>${esc(c)}</option>`).join('')}</select><span class="tag">${products.length} produtos carregados</span></div><div id="product-results">${productCards(products,true)}</div>`;
+    + `<div class="catalog-tools"><div class="search">${icon('search')}<input class="input" id="product-search" placeholder="Buscar por produto ou descrição" aria-label="Buscar produtos"></div><select class="filter" id="category-filter" aria-label="Categoria"><option value="">Todas as categorias</option>${state.cfg.categories.map(c=>`<option>${esc(c)}</option>`).join('')}</select><span id="admin-catalog-count" class="tag">${products.length} produtos carregados</span></div><div id="product-results">${productCards(products,true)}</div>${moreListings(page.nextCursor,'more-catalog')}`;
 }
-function productCards(products,moderation=false){return products.length?`<div class="product-grid">${products.map(p=>`<article class="product-card">${p.image?`<img class="product-image" src="${esc(p.image)}" alt="${esc(p.title)}" loading="lazy">`:`<div class="product-image placeholder">${icon(p.category==='Imóveis'?'building':'package')}</div>`}<div class="product-body"><div class="row"><span class="product-category">${esc(p.category)}</span>${moderation?productBadge(p.status):''}</div><h3>${esc(p.title)}</h3><div class="product-price">${money(p.priceCents)}</div><div class="affiliate-tag">${p.affiliateBp&&state.cfg.affiliatesEnabled?`${icon('users')} Comissão de ${pct(p.affiliateBp)} por venda confirmada`:p.saleMode==='manual'?'Negociação acompanhada pela equipe':'Compra com checkout Mercado Pago'}</div><div class="row"><button class="button secondary small" data-action="product" data-id="${esc(p.id)}">Ver detalhes</button>${moderation?`<button class="button small" data-action="moderate" data-id="${esc(p.id)}">Gerenciar</button>`:`<button class="button small" data-action="buy" data-id="${esc(p.id)}" ${!p.stock?'disabled':''}>${p.stock?p.saleMode==='manual'?'Tenho interesse':'Comprar':'Indisponível'}</button>`}</div></div></article>`).join('')}</div>`:empty('Seu catálogo está começando','Os produtos publicados aparecerão aqui, com categoria, preço e comissão.',state.user?button('Cadastrar meu primeiro produto','new-product'):button('Quero participar','login'));}
-function productDetail(p){dialog(p.title,`${productPhotos(p).length?`<div class="product-gallery">${productPhotos(p).map((url,index)=>`<img class="detail-image" src="${esc(url)}" alt="Foto ${index+1} de ${esc(p.title)}" loading="lazy">`).join('')}</div>`:''}<p class="gap-top">${esc(p.category)} · ${p.saleMode==='manual'?'Negociação assistida':'Pagamento online'}</p><div class="product-price">${money(p.priceCents)}</div><div class="description">${esc(p.description)}</div><p class="gap-top">Comissão de indicação: ${pct(p.affiliateBp)}. Disponibilidade: ${Number(p.stock)} unidade(s).</p><div class="dialog-actions">${state.cfg.affiliatesEnabled&&p.affiliateBp>0?`<button class="button secondary" data-action="affiliate-link" data-id="${esc(p.id)}">Obter link de indicação</button>`:''}<button class="button" data-action="buy" data-id="${esc(p.id)}" ${!p.stock?'disabled':''}>${p.saleMode==='manual'?'Solicitar atendimento':'Comprar com Mercado Pago'}</button></div>`);}
+function productCards(products,moderation=false){return products.length?`<div class="product-grid">${products.map(p=>`<article class="product-card">${p.image?`<img class="product-image" src="${esc(p.image)}" alt="${esc(p.title)}" loading="lazy">`:`<div class="product-image placeholder">${icon(p.category==='Imóveis'?'building':'package')}</div>`}<div class="product-body"><div class="row"><span class="product-category">${esc(p.category)}</span>${moderation?productBadge(p.status):''}</div><h3>${esc(p.title)}</h3><div class="product-price">${money(p.priceCents)}</div><div class="affiliate-tag">${p.affiliateBp&&state.cfg.affiliatesEnabled?`${icon('users')} Comissão de ${pct(p.affiliateBp)} por venda confirmada`:p.saleMode==='manual'?'Negociação acompanhada pela equipe':'Compra com pagamento online'}</div><div class="row"><button class="button secondary small" data-action="product" data-id="${esc(p.id)}">Ver detalhes</button>${moderation?`<button class="button secondary small" data-action="edit-product" data-id="${esc(p.id)}">Editar anúncio</button><button class="button small" data-action="moderate" data-id="${esc(p.id)}">Gerenciar</button>`:`<button class="button small" data-action="buy" data-id="${esc(p.id)}" ${!p.stock?'disabled':''}>${p.stock?p.saleMode==='manual'?'Tenho interesse':'Comprar':'Indisponível'}</button>`}</div></div></article>`).join('')}</div>`:empty('Seu catálogo está começando','Os produtos publicados aparecerão aqui, com categoria, preço e comissão.',state.user?button('Cadastrar meu primeiro produto','new-product'):button('Quero participar','login'));}
+function productDetail(p){dialog(p.title,`${productPhotos(p).length?`<div class="product-gallery">${productPhotos(p).map((url,index)=>`<img class="detail-image" src="${esc(url)}" alt="Foto ${index+1} de ${esc(p.title)}" loading="lazy">`).join('')}</div>`:''}<p class="gap-top">${esc(p.category)} · ${p.saleMode==='manual'?'Negociação assistida':'Pagamento online'}</p><div class="product-price">${money(p.priceCents)}</div><div class="description">${esc(p.description)}</div><p class="gap-top">Comissão de indicação: ${pct(p.affiliateBp)}. Disponibilidade: ${Number(p.stock)} unidade(s).</p><div class="dialog-actions">${state.cfg.affiliatesEnabled&&p.affiliateBp>0?`<button class="button secondary" data-action="affiliate-link" data-id="${esc(p.id)}">Obter link de indicação</button>`:''}<button class="button" data-action="buy" data-id="${esc(p.id)}" ${!p.stock?'disabled':''}>${p.saleMode==='manual'?'Solicitar atendimento':'Escolher pagamento'}</button></div>`);}
 async function dashboard(){
   const [orders,products,users]=await Promise.all([collection('/admin/orders'),collection('/admin/products'),owner()?collection('/admin/users'):Promise.resolve([])]);state.data.orders=orders;
-  const paid=orders.filter(o=>['paid','partially_refunded'].includes(o.paymentStatus));const fee=paid.reduce((s,o)=>s+(o.recognizedFeeCents||0),0);
-  return title('Tudo conectado. Você no controle.','Acompanhe a operação compartilhada pelo painel web e pelo ADM do celular.',owner()?link('Gerenciar integrações','integracoes'):link('Ver pedidos','pedidos-adm'))+`<div class="grid four"><div class="panel metric"><div class="label">Vendas confirmadas ${icon('bag')}</div><div class="value">${paid.length}</div><div class="note">Entre os pedidos carregados</div></div><div class="panel metric"><div class="label">Receita bruta da taxa ${icon('wallet')}</div><div class="value">${money(fee)}</div><div class="note">Antes das tarifas do provedor</div></div><div class="panel metric"><div class="label">Atendimentos pendentes ${icon('bell')}</div><div class="value">${orders.filter(o=>o.paymentStatus==='manual_review'||o.checkoutError||o.needsAttention).length}</div><div class="note">Negociações e revisões</div></div><div class="panel metric"><div class="label">Produtos na rede ${icon('package')}</div><div class="value">${products.length}</div><div class="note">${products.filter(p=>p.status==='pending').length} aguardando aprovação</div></div></div><div class="grid two gap-top"><section class="panel"><div class="panel-head"><h2>Operação da central</h2><span class="status good">Revisão ${state.cfg.revision}</span></div><div class="activity-item"><div class="activity-icon">${icon('monitor')}</div><div><strong>Painel web principal</strong><p>Configurações, integrações, taxas e histórico.</p></div></div><div class="activity-item"><div class="activity-icon">${icon('phone')}</div><div><strong>ADM no celular</strong><p>As operações passam pelo mesmo servidor e usam as regras atuais.</p></div></div><div class="activity-item"><div class="activity-icon">${icon('users')}</div><div><strong>Área do usuário</strong><p>${users.length} contas carregadas · ${state.cfg.marketplaceEnabled?'Catálogo habilitado':'Catálogo pausado'}.</p></div></div></section><section class="panel"><h2>Próximos atendimentos</h2>${orders.filter(o=>o.paymentStatus==='manual_review').slice(0,4).map(o=>`<div class="activity-item"><div class="activity-icon">${icon('bag')}</div><div><strong>${esc(o.productTitle)}</strong><p>${money(o.totalCents)} · Atendimento humano</p><button class="button secondary small" data-action="order" data-id="${esc(o.id)}">Abrir pedido</button></div></div>`).join('')||'<p>Nenhuma negociação assistida pendente nos registros carregados.</p>'}</section></div><section class="panel gap-top"><div class="panel-head"><h2>Pedidos recentes</h2>${link('Ver todos','pedidos-adm')}</div>${ordersTable([...orders].sort((a,b)=>String(b.createdAt).localeCompare(a.createdAt)).slice(0,5))}</section><p class="footer-note">Totais calculados sobre até 1.000 registros carregados. Comissões de afiliados são separadas da receita da plataforma.</p>`;
+  const paid=orders.filter(o=>o.kind!=='promotion'&&['paid','partially_refunded'].includes(o.paymentStatus));const fee=paid.reduce((s,o)=>s+(o.recognizedFeeCents||0),0);
+  return title('Tudo conectado. Você no controle.','Acompanhe a operação compartilhada pelo painel web e pelo ADM do celular.',owner()?'<div class="row">'+link('Gerenciar integrações','integracoes')+link('Promoções e pagamentos','comercial')+'</div>':link('Ver pedidos','pedidos-adm'))+`<div class="grid four"><div class="panel metric"><div class="label">Vendas confirmadas ${icon('bag')}</div><div class="value">${paid.length}</div><div class="note">Entre os pedidos carregados</div></div><div class="panel metric"><div class="label">Receita bruta da taxa ${icon('wallet')}</div><div class="value">${money(fee)}</div><div class="note">Antes das tarifas do provedor</div></div><div class="panel metric"><div class="label">Atendimentos pendentes ${icon('bell')}</div><div class="value">${orders.filter(o=>o.paymentStatus==='manual_review'||o.checkoutError||o.needsAttention).length}</div><div class="note">Negociações e revisões</div></div><div class="panel metric"><div class="label">Produtos na rede ${icon('package')}</div><div class="value">${products.length}</div><div class="note">${products.filter(p=>p.status==='pending').length} aguardando aprovação</div></div></div><div class="grid two gap-top"><section class="panel"><div class="panel-head"><h2>Operação da central</h2><span class="status good">Revisão ${state.cfg.revision}</span></div><div class="activity-item"><div class="activity-icon">${icon('monitor')}</div><div><strong>Painel web principal</strong><p>Configurações, integrações, taxas e histórico.</p></div></div><div class="activity-item"><div class="activity-icon">${icon('phone')}</div><div><strong>ADM no celular</strong><p>As operações passam pelo mesmo servidor e usam as regras atuais.</p></div></div><div class="activity-item"><div class="activity-icon">${icon('users')}</div><div><strong>Área do usuário</strong><p>${users.length} contas carregadas · ${state.cfg.marketplaceEnabled?'Catálogo habilitado':'Catálogo pausado'}.</p></div></div></section><section class="panel"><h2>Próximos atendimentos</h2>${orders.filter(o=>o.paymentStatus==='manual_review').slice(0,4).map(o=>`<div class="activity-item"><div class="activity-icon">${icon('bag')}</div><div><strong>${esc(o.productTitle)}</strong><p>${money(o.totalCents)} · Atendimento humano</p><button class="button secondary small" data-action="order" data-id="${esc(o.id)}">Abrir pedido</button></div></div>`).join('')||'<p>Nenhuma negociação assistida pendente nos registros carregados.</p>'}</section></div><section class="panel gap-top"><div class="panel-head"><h2>Pedidos recentes</h2>${link('Ver todos','pedidos-adm')}</div>${ordersTable([...orders].sort((a,b)=>String(b.createdAt).localeCompare(a.createdAt)).slice(0,5))}</section><p class="footer-note">Totais calculados sobre até 1.000 registros carregados. Comissões de afiliados são separadas da receita da plataforma.</p>`;
 }
-async function salesPage(){const products=await collection('/products/mine');state.data.mine=products;return title('Venda para a sua rede','Cadastre seus produtos. A administração aprova a publicação.',button('Novo produto','new-product'))+(!state.user.completed?`<div class="strip">Complete o cadastro antes de cadastrar um produto. ${link('Completar perfil','perfil')}</div>`:'')+`<section class="panel"><div class="panel-head"><div><h2>Recebimentos com Mercado Pago</h2><p>${owner()?'Suas vendas usam a conta configurada em Integrações.':state.sellerConnected?'Sua conta Mercado Pago já está vinculada.':'Vincule a sua conta Mercado Pago para receber vendas online.'}</p></div>${owner()?'':state.sellerConnected?'<span class="status good">Conta vinculada</span>':'<span class="status warn">Vinculação pendente</span>'}</div><div class="row">${!owner()&&!state.sellerConnected?button('Vincular Mercado Pago','seller-connect','secondary'):''}<small>Taxa da plataforma: ${pct(state.cfg.platformFeeBp)}. A comissão do afiliado é definida por produto.</small></div></section><section class="panel gap-top"><div class="panel-head"><h2>Meus produtos</h2><span class="tag">${products.length} carregados</span></div>${products.length?`<div class="table-wrap"><table><thead><tr><th>Produto</th><th>Valor</th><th>Comissão</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${products.map(p=>`<tr><td><strong>${esc(p.title)}</strong><small>${esc(p.category)}</small></td><td>${money(p.priceCents)}</td><td>${pct(p.affiliateBp)}</td><td>${productBadge(p.status)}</td><td><button class="button secondary small" data-action="edit-product" data-id="${esc(p.id)}">Editar</button></td></tr>`).join('')}</tbody></table></div>`:empty('Seu primeiro produto começa aqui','Adicione imagem, descrição, preço e a comissão para quem indicar.',button('Cadastrar produto','new-product'))}</section>`;}
+function moreListings(cursor,action){
+  return cursor?`<div class="row gap-top"><button type="button" class="button secondary" data-action="${action}">Carregar mais anúncios</button></div>`:'';
+}
+function sellerRows(products){
+  return products.map(p=>`<tr><td><strong>${esc(p.title)}</strong><small>${esc(p.category)}</small></td>
+    <td>${money(p.priceCents)}</td><td>${pct(p.affiliateBp)}</td><td>${productBadge(p.status)}${p.promotion?`<small>Destaque: ${promotionLabel(p)}</small>`:''}</td>
+    <td><div class="row">
+      <button class="button secondary small" data-action="edit-product" data-id="${esc(p.id)}">Editar anúncio</button>
+      ${state.commerce.promotionsEnabled&&p.status==='published'?`<button class="button secondary small" data-action="request-promotion" data-id="${esc(p.id)}">${icon('trend')} Promover</button>`:''}
+    </div></td></tr>`).join('');
+}
+async function salesPage(){
+  const page=await api('/products/mine'),products=page.items;
+  state.data.mine=products;state.data.mineCursor=page.nextCursor;
+  return title('Venda para a sua rede','Cadastre, edite e acompanhe seus anúncios.',button('Novo produto','new-product'))
+    + (!state.user.completed?`<div class="strip">Complete o cadastro antes de cadastrar um produto. ${link('Completar perfil','perfil')}</div>`:'')
+    + `<section class="panel">
+      <div class="panel-head"><div><h2>Recebimentos</h2><p>${owner()?'Sua conta de recebimento fica em Integrações.':state.sellerConnected?'Sua conta Mercado Pago já está vinculada.':'Vincule a sua conta Mercado Pago para receber por esse provedor.'}</p></div>
+      ${!owner()&&state.sellerConnected?'<span class="status good">Mercado Pago vinculado</span>':''}</div>
+      <div class="row">
+        ${!owner()&&!state.sellerConnected?button('Vincular Mercado Pago','seller-connect','secondary'):''}
+        ${state.stripeSellerConnected?'<span class="status good">Stripe Connect vinculada</span>':''}
+      </div>
+      <small>Taxa da plataforma: ${pct(state.cfg.platformFeeBp)}.</small>
+    </section>
+    <section class="panel gap-top">
+      <div class="panel-head"><h2>Meus anúncios</h2>${state.commerce.promotionsEnabled?link('Ver pacotes de promoção','promocoes'):''}</div>
+      ${products.length?`<div class="table-wrap"><table><thead><tr><th>Anúncio</th><th>Valor</th><th>Comissão</th><th>Situação</th><th>Ações</th></tr></thead><tbody id="seller-product-rows">${sellerRows(products)}</tbody></table></div>`
+        :empty('Seu primeiro anúncio','Adicione fotos, descrição e preço.',button('Cadastrar produto','new-product'))}
+      ${moreListings(page.nextCursor,'more-mine')}
+    </section>`;
+}
+async function commerceAdmin(){
+  const [config,plans,promotions,invites]=await Promise.all([
+    api('/admin/commerce'),collection('/admin/promotion-plans'),collection('/admin/promotions'),collection('/admin/invites'),
+  ]);
+  state.data.plans=plans;
+  state.data.promotions=promotions;
+  state.data.invites=invites;
+  return adminCommercePage(config,plans,promotions,invites);
+}
+async function inviteSummary(){
+  const first=await api('/invites');
+  const items=[...first.items];
+  let cursor=first.nextCursor,pages=1;
+  while(cursor&&pages<10){const page=await api('/invites?cursor='+encodeURIComponent(cursor));items.push(...page.items);cursor=page.nextCursor;pages++;}
+  return {...first,items};
+}
 const selectedPhotos = new WeakMap();
 const formatPrice = new Intl.NumberFormat('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 function productForm(p={}){
@@ -176,6 +254,7 @@ function productForm(p={}){
         ${field('URL HTTPS de uma foto (opcional)','image','','url')}
       </div>
     </div>
+    ${field('Link do anúncio (opcional)','listingUrl',p.listingUrl,'url','maxlength="2048" placeholder="https://"')}
     <p>Taxa da plataforma: ${pct(state.cfg.platformFeeBp)}.</p>
     <div class="dialog-actions"><button class="button" type="submit">Salvar produto</button></div>
   </form>`);
@@ -206,9 +285,17 @@ document.addEventListener('change',event=>{
   ).join('');
 });
 async function affiliatePage(){const rows=await collection('/commissions');state.data.commissions=rows;const earned=rows.reduce((s,c)=>s+c.earnedCents,0),paid=rows.reduce((s,c)=>s+c.paidCents,0);return title('Sua indicação tem valor','Compartilhe produtos com seu link. A comissão acompanha o pagamento confirmado.',link('Escolher produtos','explorar'))+(!state.cfg.affiliatesEnabled?'<div class="strip">O programa de afiliados está pausado.</div>':'')+`<div class="grid three"><div class="panel metric"><div class="label">Comissões apuradas</div><div class="value">${money(earned)}</div></div><div class="panel metric"><div class="label">Repasses registrados</div><div class="value">${money(paid)}</div></div><div class="panel metric"><div class="label">Pendente de repasse</div><div class="value">${money(earned-paid)}</div></div></div><section class="panel gap-top"><h2>Como funciona</h2><p>No produto, toque em “Obter link de indicação”. A compra realizada por esse link fica vinculada à sua conta. Cancelamentos, estornos e contestações ajustam a comissão.</p><p>O repasse ao afiliado é realizado pela administração e registrado com a referência da transferência. Esta versão não executa transferências automáticas.</p></section><section class="panel gap-top"><h2>Minhas comissões</h2>${commissionsTable(rows,false)}</section>`;}
-function ordersTable(rows){return rows.length?`<div class="table-wrap"><table><thead><tr><th>Pedido / produto</th><th>Valor</th><th>Pagamento</th><th>Data</th><th>Ação</th></tr></thead><tbody>${rows.map(o=>`<tr><td><strong>${esc(o.productTitle)}</strong><small>${esc(o.id.slice(-10))}${o.checkoutError?' · Checkout em revisão':''}${o.needsAttention?' · Atenção ao estoque':''}</small></td><td>${money(o.totalCents)}</td><td>${badge(o.paymentStatus)}</td><td class="nowrap">${date(o.createdAt)}</td><td><button class="button secondary small" data-action="order" data-id="${esc(o.id)}">Abrir</button></td></tr>`).join('')}</tbody></table></div>`:empty('Nenhum pedido por aqui','As compras e solicitações de negociação aparecerão nesta lista.');}
+function ordersTable(rows){return rows.length?`<div class="table-wrap"><table><thead><tr><th>Pedido / produto</th><th>Valor</th><th>Pagamento</th><th>Data</th><th>Ação</th></tr></thead><tbody>${rows.map(o=>`<tr><td><strong>${esc(o.productTitle)}</strong><small>${esc(o.id.slice(-10))}${o.checkoutError?' · Checkout em revisão':''}${o.needsAttention?' · Atenção ao estoque':''}</small></td><td>${money(o.totalCents)}</td><td>${badge(o.paymentStatus)}${o.saleMode==='online'?`<small>${esc(orderPaymentLabel(o))}</small>`:''}</td><td class="nowrap">${date(o.createdAt)}</td><td><button class="button secondary small" data-action="order" data-id="${esc(o.id)}">Abrir</button></td></tr>`).join('')}</tbody></table></div>`:empty('Nenhum pedido por aqui','As compras e solicitações de negociação aparecerão nesta lista.');}
 async function ordersPage(all){const rows=await collection(all?'/admin/orders':'/orders');state.data.orders=rows;return title(all?'Pedidos da plataforma':'Meus pedidos',all?'Pagamentos online e negociações que precisam da sua equipe.':'Acompanhe suas compras e vendas na mesma conta.')+`<section class="panel">${ordersTable([...rows].sort((a,b)=>String(b.createdAt).localeCompare(a.createdAt)))}</section>`;}
-async function orderDialog(oid){const o=await api('/orders/'+oid);state.data.selectedOrder=o;dialog('Detalhes do pedido',`<h3>${esc(o.productTitle)}</h3><div class="row">${badge(o.paymentStatus)}${badge(o.fulfillment)}</div><div class="product-price">${money(o.totalCents)}</div><p>Código: <code>${esc(o.id)}</code><br>Criado em ${date(o.createdAt)}</p><p>Taxa da plataforma: ${money(o.platformCents)}<br>Comissão da indicação: ${money(o.affiliateCents)}</p>${o.manualReference?`<p>Referência: ${esc(o.manualReference)}</p>`:''}${o.saleMode==='manual'?'<div class="strip info">A equipe foi avisada. A conclusão desta negociação depende de atendimento humano.</div>':'<p>O pagamento é confirmado no servidor pela API do Mercado Pago e pelo webhook assinado.</p>'}${o.checkoutError?'<div class="strip">A criação do checkout precisa ser revisada no Mercado Pago. Evite repetir o pedido antes da conferência.</div>':''}<div class="dialog-actions">${o.checkoutUrl&&o.buyerId===state.user.uid&&['pending','awaiting_checkout'].includes(o.paymentStatus)?`<button class="button" data-action="open-checkout" data-id="${esc(o.id)}">Abrir pagamento</button>`:''}${o.saleMode==='online'?`<button class="button secondary" data-action="sync-order" data-id="${esc(o.id)}">Consultar pagamento</button>`:''}${state.user.isAdmin&&o.paymentStatus==='manual_review'?`<button class="button" data-action="manual-confirm" data-id="${esc(o.id)}">Registrar venda confirmada</button><button class="button secondary" data-action="manual-cancel" data-id="${esc(o.id)}">Cancelar negociação</button>`:''}${state.user.isAdmin&&['paid','partially_refunded'].includes(o.paymentStatus)?`<button class="button secondary" data-action="fulfill" data-id="${esc(o.id)}">Atualizar entrega</button>`:''}</div>`);}
+async function orderDialog(oid){const o=await api('/orders/'+oid);state.data.selectedOrder=o;if(o.kind==='promotion'){dialog('Pacote de promoção',promotionOrderDetail(o));return;}dialog('Detalhes do pedido',`<h3>${esc(o.productTitle)}</h3><div class="row">${badge(o.paymentStatus)}${badge(o.fulfillment)}</div><div class="product-price">${money(o.totalCents)}</div>${o.saleMode==='online'?`<p>${esc(orderPaymentLabel(o))}</p>`:''}<p>Código: <code>${esc(o.id)}</code><br>Criado em ${date(o.createdAt)}</p><p>Taxa da plataforma: ${money(o.platformCents)}<br>Comissão da indicação: ${money(o.affiliateCents)}</p>${o.manualReference?`<p>Referência: ${esc(o.manualReference)}</p>`:''}${o.saleMode==='manual'?'<div class="strip info">A equipe foi avisada. A conclusão desta negociação depende de atendimento humano.</div>':'<p>A confirmação do pagamento vem do provedor que processou o pedido.</p>'}${o.checkoutError?'<div class="strip">A criação do checkout precisa ser revisada com o provedor. Evite repetir o pedido antes da conferência.</div>':''}<div class="dialog-actions">${o.checkoutUrl&&o.buyerId===state.user.uid&&['pending','awaiting_checkout'].includes(o.paymentStatus)?`<button class="button" data-action="open-checkout" data-id="${esc(o.id)}">Abrir pagamento</button>`:''}${o.saleMode==='online'?`<button class="button secondary" data-action="sync-order" data-id="${esc(o.id)}">Consultar pagamento</button>`:''}${state.user.isAdmin&&o.paymentStatus==='manual_review'?`<button class="button" data-action="manual-confirm" data-id="${esc(o.id)}">Registrar venda confirmada</button><button class="button secondary" data-action="manual-cancel" data-id="${esc(o.id)}">Cancelar negociação</button>`:''}${state.user.isAdmin&&['paid','partially_refunded'].includes(o.paymentStatus)?`<button class="button secondary" data-action="fulfill" data-id="${esc(o.id)}">Atualizar entrega</button>`:''}</div>`);}
+function promotionOrderDetail(order){
+  const awaiting=['pending','awaiting_checkout'].includes(order.paymentStatus);
+  return `<div class="panel-head"><h3>${esc(order.plan.title)}</h3>${badge(order.paymentStatus)}</div>
+    <strong class="product-price">${money(order.totalCents)}</strong><p>${esc(orderPaymentLabel(order))}</p><p>${order.plan.slots} crédito(s) de ${order.plan.days} dia(s).</p>
+    <div class="row">${awaiting&&order.checkoutUrl&&order.buyerId===state.user.uid?button('Abrir pagamento','open-checkout'):''}
+      <button class="button secondary" data-action="sync-order" data-id="${esc(order.id)}">Consultar pagamento</button>
+    </div>`;
+}
 async function integrationsPage(){
   const data = await api('/admin/integrations');
   state.data.integrations = data;
@@ -237,6 +324,7 @@ async function integrationsPage(){
         ${button(payment.configured?'Editar credenciais':'Configurar Mercado Pago','configure-mp',payment.configured?'secondary':'')}
         <button class="button secondary" data-action="test-integration" data-id="mercadopago">Testar conexão</button>
         ${link('Ajustar taxa da plataforma','configuracoes')}
+        ${link('Outros meios de pagamento','comercial')}
       </div>
       ${health?`<p class="footer-note gap-top">Último teste: ${date(health.checkedAt)}</p>`:''}
     </section>
@@ -260,7 +348,7 @@ async function integrationsPage(){
 }
 function mpForm(){const c=state.data.integrations.mercadopago;dialog('Conectar Mercado Pago',`<form data-form="mercadopago" data-revision="${c.revision}"><p>As credenciais são criptografadas no servidor. Campos vazios preservam os valores salvos.</p>${select('Ambiente','environment',[['test','Testes'],['production','Produção']],c.environment)}${field(`Access Token${c.fields.accessToken?' · salvo':''}`,'accessToken','','password','autocomplete="new-password"')}${field(`Segredo da assinatura Webhook${c.fields.webhookSecret?' · salvo':''}`,'webhookSecret','','password','autocomplete="new-password"')}${field(`Client ID para OAuth de vendedores${c.fields.clientId?' · salvo':''}`,'clientId','','text','autocomplete="off"')}${field(`Client Secret para OAuth${c.fields.clientSecret?' · salvo':''}`,'clientSecret','','password','autocomplete="new-password"')}<p class="footer-note">Ao salvar credenciais, os pagamentos são pausados até um novo teste e a reativação em Configurações. Nenhuma chave é devolvida ao aplicativo.</p><div class="dialog-actions"><button class="button" type="submit">Salvar conexão</button></div></form>`);}
 function settingsPage(){const c=state.cfg;return title('Configurações da central','As regras salvas aqui valem para os aplicativos e para o navegador.')+`<section class="panel"><form data-form="settings" data-revision="${c.revision}"><div class="settings-section"><h2>Identidade e acesso</h2><div class="form-grid">${field('Nome da plataforma','brand',c.brand,'text','required maxlength="70"')}${field('Taxa da plataforma (%)','fee',decimal(c.platformFeeBp),'text','required inputmode="decimal"')}</div>${check('Modo de manutenção','maintenance',c.maintenance,'Pausa operações dos usuários. A administração mantém acesso.')}${check('Habilitar catálogo e vendas','marketplaceEnabled',c.marketplaceEnabled)}${check('Habilitar indicações de afiliados','affiliatesEnabled',c.affiliatesEnabled)}${check('Habilitar pagamentos Mercado Pago','paymentsEnabled',c.paymentsEnabled,'Exige credenciais testadas e PAYMENTS_ENABLED=true na Netlify.')}${check('Exibir projetos de aportes','projectsEnabled',c.projectsEnabled,'Exibe projetos publicados e permite registrar interesse. Sem cobrança nem rendimento automático nesta versão.')}</div><div class="settings-section"><h2>Categorias do catálogo</h2>${area('Uma categoria por linha','categories',c.categories.join('\n'),'required maxlength="2500"')}</div><div class="settings-section"><h2>Termos e privacidade</h2><p>Publique os textos específicos da sua operação. Ao alterar os textos, altere também a versão para solicitar um novo aceite.</p>${field('Versão dos termos','termsVersion',c.termsVersion,'text','required maxlength="80"')}${area('Termos de uso publicados','termsText',c.termsText,'maxlength="30000"')}${area('Política de privacidade publicada','privacyText',c.privacyText,'maxlength="30000"')}</div><div class="row"><span class="tag">Revisão carregada: ${c.revision}</span><button class="button right" type="submit">Salvar configurações</button></div></form></section>`;}
-async function usersPage(){const rows=await collection('/admin/users');state.data.users=rows;return title('Pessoas da sua rede','Gerencie acesso de usuários e administradores.')+`<section class="panel"><div class="table-wrap"><table><thead><tr><th>Pessoa</th><th>Perfil</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${rows.map(u=>`<tr><td><strong>${esc(u.fullName||'Cadastro incompleto')}</strong><small>${esc(u.email)}</small></td><td>${u.role==='admin'?'Administrador':u.seller&&u.affiliate?'Vendedor e afiliado':u.seller?'Vendedor':u.affiliate?'Afiliado':'Usuário'}</td><td>${badge(u.status)}</td><td>${u.uid===state.user.uid?'<small>Sua conta</small>':`<button class="button secondary small" data-action="manage-user" data-id="${esc(u.uid)}">Gerenciar</button>`}</td></tr>`).join('')}</tbody></table></div></section>`;}
+async function usersPage(){const rows=await collection('/admin/users');state.data.users=rows;return title('Pessoas da sua rede','Gerencie acesso de usuários e administradores.')+`<section class="panel"><div class="table-wrap"><table><thead><tr><th>Pessoa</th><th>Perfil</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${rows.map(u=>`<tr><td><strong>${esc(u.fullName||'Cadastro incompleto')}</strong><small>${esc(u.email)}</small></td><td>${u.role==='admin'?'Administrador':u.seller&&u.affiliate?'Vendedor e afiliado':u.seller?'Vendedor':u.affiliate?'Afiliado':'Usuário'}</td><td>${badge(u.status)}</td><td>${u.uid===state.user.uid?'<small>Sua conta</small>':`<button class="button secondary small" data-action="manage-user" data-id="${esc(u.uid)}">Gerenciar</button>${u.seller?` <button class="button secondary small" data-action="link-stripe-seller" data-id="${esc(u.uid)}">Vincular Stripe</button>`:''}`}</td></tr>`).join('')}</tbody></table></div></section>`;}
 function commissionsTable(rows,payout){return rows.length?`<div class="table-wrap"><table><thead><tr><th>Venda</th><th>Apurado</th><th>Repassado</th><th>Diferença</th>${payout?'<th>Ação</th>':''}</tr></thead><tbody>${rows.map(c=>`<tr><td><strong>${esc(c.productTitle)}</strong><small>${esc(c.orderId.slice(-10))}</small></td><td>${money(c.earnedCents)}</td><td>${money(c.paidCents)}</td><td>${money(c.earnedCents-c.paidCents)}</td>${payout?`<td><button class="button secondary small" data-action="payout" data-id="${esc(c.id)}" ${c.earnedCents<=c.paidCents?'disabled':''}>Registrar repasse</button></td>`:''}</tr>`).join('')}</tbody></table></div>`:empty('Nenhuma comissão apurada','As comissões entram aqui após a confirmação de uma venda indicada.','','wallet');}
 async function payoutsPage(){const rows=await collection('/admin/commissions');state.data.commissions=rows;return title('Comissões e repasses','Confira as comissões e registre as transferências realizadas aos afiliados.')+`<div class="strip info">Registrar um repasse documenta uma transferência externa já realizada. Este botão não movimenta dinheiro.</div><section class="panel">${commissionsTable(rows,true)}</section>`;}
 async function newsPage(edit){const rows=await collection(edit?'/admin/news':'/news');state.data.news=rows;return title('Novidades da plataforma','Comunicados e oportunidades para a sua rede.',edit?button('Publicar novidade','new-news'):'')+`<div class="stack">${rows.length?rows.map(n=>`<article class="panel">${n.image?`<img class="detail-image" src="${esc(n.image)}" alt="" loading="lazy">`:''}<div class="row gap-top"><h2>${esc(n.title)}</h2>${edit?`<span class="status">${n.published?'Publicado':'Oculto'}</span>`:''}</div><div class="description">${esc(n.body)}</div><div class="row gap-top"><small>${date(n.updatedAt)}</small>${edit?`<button class="button secondary small right" data-action="edit-news" data-id="${esc(n.id)}">Editar</button>`:''}</div></article>`).join(''):empty('As novidades vão aparecer aqui','A administração pode publicar comunicados para todos os usuários.','','news')}</div>`;}
@@ -269,12 +357,58 @@ async function projectsPage(edit){const rows=await collection(edit?'/admin/proje
 function projectForm(p={}){dialog(p.id?'Editar projeto':'Novo projeto',`<form data-form="project" data-id="${esc(p.id||'')}">${field('Nome do projeto / pacote','title',p.title,'text','required maxlength="120"')}${area('Descrição','description',p.description,'required minlength="10" maxlength="10000"')}<div class="form-grid">${field('Valor mínimo (R$)','minimum',decimal(p.minimumCents||10000),'text','required inputmode="decimal"')}${field('Meta do projeto (R$)','target',decimal(p.targetCents||10000000),'text','required inputmode="decimal"')}${field('Estimativa mensal (%)','estimate',decimal(p.estimatedMonthlyBp),'text','required inputmode="decimal"')}${select('Situação','status',[['draft','Rascunho'],['published','Publicado'],['paused','Pausado']],p.status||'draft')}</div>${field('Imagem HTTPS','image',p.image,'url')}<p>A publicação também depende da opção “Exibir projetos de aportes”, nas configurações da central.</p><div class="dialog-actions"><button class="button" type="submit">Salvar projeto</button></div></form>`);}
 async function auditPage(){const rows=await collection('/admin/audit');return title('Histórico de operações','Ações administrativas registradas pelo servidor.')+`<section class="panel">${rows.map(a=>`<div class="activity-item"><div class="activity-icon">${icon('shield')}</div><div><strong>${esc(a.action)}</strong><p>Alvo: <code>${esc(a.target)}</code> · Autor: <code>${esc(a.actor)}</code></p><small>${date(a.createdAt)}</small></div></div>`).join('')||'<p>Nenhuma ação registrada.</p>'}</section>`;}
 function loginForm(signup=false){dialog(signup?'Crie sua conta':'Bem-vindo à sua rede',`<p>${signup?'Use seu e-mail ou sua conta Google para começar.':'Entre para continuar de onde parou.'}</p>${button('Continuar com Google','google','secondary full')}<div class="divider">ou entre com e-mail</div><form data-form="${signup?'signup':'login'}">${field('E-mail','email','','email','required autocomplete="email"')}${field('Senha','password','','password',`required minlength="8" autocomplete="${signup?'new-password':'current-password'}"`)}<button type="submit" class="button full">${signup?'Criar minha conta':'Entrar'}</button></form><div class="row gap-top">${button(signup?'Já tenho conta':'Criar uma conta',signup?'login':'signup','ghost small')}${signup?'':button('Esqueci minha senha','forgot','ghost small')}</div>`);}
-async function loadMe(){const data=await api('/me');state.user=data.user;state.cfg=data.settings;state.sellerConnected=data.sellerConnected;if(adminApp()&&state.user.isAdmin)state.mode='admin';}
+async function loadMe(){
+  const invite=sessionStorage.getItem('sam.invite');
+  const data=await api('/me'+(invite?'?convite='+encodeURIComponent(invite):''));
+  state.user=data.user;state.cfg=data.settings;state.commerce=data.commerce||{};state.sellerConnected=data.sellerConnected;state.stripeSellerConnected=data.stripeSellerConnected;
+  if(invite){
+    sessionStorage.removeItem('sam.invite');
+    const url=new URL(location.href);
+    url.searchParams.delete('convite');
+    history.replaceState(history.state,'',url.href);
+  }
+  if(adminApp()&&state.user.isAdmin)state.mode='admin';
+}
 function updateUnread(){const last=Number(localStorage.getItem('sam.read.'+(state.user?.uid||''))||0),count=state.notifications.filter(n=>Date.parse(n.createdAt)>last).length,node=document.querySelector('#unread');if(node){node.textContent=count>99?'99+':count;node.classList.toggle('hidden',!count);}}
-async function poll(){if(!state.user||document.hidden)return;try{const before=state.cfg.revision;await loadMe();if(state.cfg.revision!==before){toast('As configurações da central foram atualizadas.');const revisionNode=document.querySelector('.sidebar-footer small');if(revisionNode)revisionNode.textContent=`Versão 0.1.0 · revisão ${state.cfg.revision}`;if(!['configuracoes','perfil'].includes(location.hash.slice(1)))await route();}const r=await api('/notifications');const old=new Set(state.notifications.map(n=>n.id));if(state.notificationInitialized&&isNative())for(const n of r.items.filter(n=>!old.has(n.id)).slice(0,3))window.SamNative.notify(n.title,n.message,n.id);state.notifications=r.items;state.notificationInitialized=true;updateUnread();}catch(e){if(['SUSPENDED','INVALID_SESSION'].includes(e.code)){toast(e.message,true);await signOut(state.auth);}}}
+async function poll(){
+  if(!state.user||document.hidden)return;
+  try{
+    const revision=state.cfg.revision,commerceRevision=state.commerce.revision;
+    await loadMe();
+    if(state.cfg.revision!==revision||state.commerce.revision!==commerceRevision){
+      toast('As configurações da central foram atualizadas.');
+      const revisionNode=document.querySelector('.sidebar-footer small');
+      if(revisionNode)revisionNode.textContent=`Versão ${state.version} · revisão ${state.cfg.revision}`;
+      if(!['configuracoes','perfil','comercial','checkout','pacote'].includes(location.hash.slice(1).split('/')[0]))await route();
+    }
+    const r=await api('/notifications');
+    const old=new Set(state.notifications.map(n=>n.id));
+    if(state.notificationInitialized&&isNative())for(const n of r.items.filter(n=>!old.has(n.id)).slice(0,3))window.SamNative.notify(n.title,n.message,n.id);
+    state.notifications=r.items;state.notificationInitialized=true;updateUnread();
+  }catch(e){
+    if(['SUSPENDED','INVALID_SESSION'].includes(e.code)){toast(e.message,true);await signOut(state.auth);}
+  }
+}
 function nativeExternal(url){if(isNative())window.SamNative.openExternal(url);else location.assign(url);}
-async function buy(pid){if(!state.user){loginForm();return;}
-  if(!state.user.completed||state.user.consent?.version!==state.cfg.termsVersion){location.hash='perfil';toast('Complete seu cadastro e aceite os termos para continuar.');return;}const p=findProduct(pid);if(!p)throw new Error('Atualize o catálogo e tente novamente.');state.data.buyProduct=p;dialog(p.saleMode==='manual'?'Solicitar atendimento':'Confirmar pedido',`<h3>${esc(p.title)}</h3><div class="product-price">${money(p.priceCents)}</div><p>${p.saleMode==='manual'?'Ao confirmar, a administração e o vendedor serão avisados para acompanhar a negociação.':'Você será enviado ao checkout do Mercado Pago. A confirmação do pagamento volta para a central e para o aplicativo.'}</p><form data-form="buy" data-id="${esc(pid)}" data-key="${crypto.randomUUID().replace(/-/g,'')}"><div class="dialog-actions"><button class="button" type="submit">${p.saleMode==='manual'?'Solicitar atendimento':'Continuar para o pagamento'}</button></div></form>`);}
+async function buy(pid){
+  const product=findProduct(pid);
+  if(!product)throw new Error('Atualize o catálogo e tente novamente.');
+  if(product.saleMode==='online'){location.hash='checkout/'+encodeURIComponent(pid);return;}
+  if(!state.user){loginForm();return;}
+  if(!state.user.completed||state.user.consent?.version!==state.cfg.termsVersion){location.hash='perfil';toast('Complete seu cadastro e aceite os termos para continuar.');return;}
+  dialog('Solicitar atendimento',`<h3>${esc(product.title)}</h3><div class="product-price">${money(product.priceCents)}</div>
+    <p>A administração e o vendedor serão avisados para acompanhar a negociação.</p>
+    <form data-form="buy" data-id="${esc(pid)}" data-key="${crypto.randomUUID().replace(/-/g,'')}"><div class="dialog-actions"><button class="button" type="submit">Solicitar atendimento</button></div></form>`);
+}
+async function openPayment(orderId){
+  const result=await api('/orders/'+orderId+'/launch',{method:'POST',body:{}});
+  nativeExternal(result.url);
+}
+async function copyField(input){
+  try{await navigator.clipboard.writeText(input.value);}
+  catch{input.select();if(!document.execCommand('copy')){toast('Link selecionado para copiar.');return;}}
+  toast('Link copiado.');
+}
 function findProduct(pid){
   if(state.data.currentProduct?.id===pid&&productIdFromRoute(location.hash.slice(1))===pid)return state.data.currentProduct;
   return [...(state.data.catalog||[]),...(state.data.mine||[])].find(product=>product.id===pid);
@@ -301,6 +435,62 @@ document.addEventListener('click',async event=>{
       const track=document.querySelector('.store-gallery-track');
       track.scrollTo({left:Number(id)*track.clientWidth,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
     }
+    else if(a==='listing-link'){
+      const p=findProduct(id);
+      if(!p?.listingUrl)return;
+      const host=new URL(p.listingUrl).hostname;
+      dialog('Abrir link do anunciante',`<p>Você vai abrir <strong>${esc(host)}</strong> em outra página.</p><button class="button" type="button" data-action="listing-open" data-id="${esc(id)}">Abrir site</button>`);
+    }
+    else if(a==='listing-open'){
+      const url=new URL('/api/catalog/'+encodeURIComponent(id)+'/link',location.origin);
+      if(isNative())nativeExternal(url.href);
+      else window.open(url.href,'_blank','noopener,noreferrer');
+      modal.close();
+    }
+    else if(a==='more-catalog'){
+      el.disabled=true;
+      try{
+        const page=await api(state.data.catalogPath+'?cursor='+encodeURIComponent(state.data.catalogCursor));
+        if(!el.isConnected)return;
+        state.data.catalog=[...new Map([...state.data.catalog,...page.items].map(p=>[p.id,p])).values()];
+        state.data.catalogCursor=page.nextCursor;
+        if(state.data.catalogPath==='/admin/products')renderAdminCatalog();else renderStoreResults();
+        if(!page.nextCursor)el.parentElement.remove();
+      }finally{el.disabled=false;}
+    }
+    else if(a==='more-mine'){
+      el.disabled=true;
+      try{
+        const page=await api('/products/mine?cursor='+encodeURIComponent(state.data.mineCursor));
+        if(!el.isConnected)return;
+        const seen=new Set(state.data.mine.map(p=>p.id));
+        const added=page.items.filter(p=>!seen.has(p.id));
+        state.data.mine.push(...added);state.data.mineCursor=page.nextCursor;
+        document.querySelector('#seller-product-rows').insertAdjacentHTML('beforeend',sellerRows(added));
+        if(!page.nextCursor)el.parentElement.remove();
+      }finally{el.disabled=false;}
+    }
+    else if(a==='promotion-plan')dialog(id?'Editar pacote':'Novo pacote',planForm(state.data.plans.find(p=>p.id===id)));
+    else if(a==='request-promotion'){
+      const product=findProduct(id);
+      if(!product)throw new Error('Anúncio indisponível.');
+      dialog('Promover anúncio',promoteForm(product,await collection('/promotion-orders')));
+    }
+    else if(a==='manage-promotion'){
+      const product=state.data.promotions?.find(p=>p.id===id)||findProduct(id);
+      if(!product)throw new Error('Anúncio indisponível.');
+      dialog('Gerenciar destaque',managePromotionForm(product));
+    }
+    else if(a==='invite-link'){await api('/invites/link',{method:'POST',body:{}});await route();}
+    else if(a==='copy-invite')await copyField(document.querySelector('#invite-share'));
+    else if(a==='manage-invite'){
+      const invite=state.data.invites.find(item=>item.id===id);
+      if(invite)dialog('Recompensa por convite',manageInviteForm(invite));
+    }
+    else if(a==='link-stripe-seller'){
+      const user=state.data.users.find(person=>person.uid===id);
+      if(user)dialog('Vincular vendedor à Stripe Connect',`<p>${esc(user.fullName||user.email)}</p><form data-form="stripe-seller" data-id="${esc(id)}">${field('ID da conta conectada','accountId','','text','required placeholder="acct_…" autocomplete="off"')}<button class="button full" type="submit">Validar e vincular</button></form>`);
+    }
     else if(a==='refresh')await route();
     else if(a==='reload')location.reload();
     else if(a==='login'||a==='signup'){if(!state.configured){toast('Configure o Firebase antes de abrir contas.');return;}loginForm(a==='signup');}
@@ -318,10 +508,10 @@ document.addEventListener('click',async event=>{
       const url=new URL('/',location.origin);url.searchParams.set('product',id);url.searchParams.set('ref',state.user.uid);url.hash=productRoute(id);
       dialog('Seu link de indicação',`<p>Compartilhe este link com quem se interessar pelo produto.</p>${field('Link exclusivo','affiliateLink',url.href,'text','readonly')}<div class="dialog-actions">${button('Copiar link','copy-affiliate')}</div>`);
     }
-    else if(a==='copy-affiliate'){const input=modal.querySelector('[name=affiliateLink]');input.select();try{await navigator.clipboard.writeText(input.value);toast('Link copiado.');}catch{document.execCommand('copy');toast('Link selecionado para copiar.');}}
+    else if(a==='copy-affiliate')await copyField(modal.querySelector('[name=affiliateLink]'));
     else if(a==='order')await orderDialog(id);
     else if(a==='sync-order'){el.disabled=true;await api('/orders/'+id+'/sync',{method:'POST',body:{}});await orderDialog(id);}
-    else if(a==='open-checkout'){const o=state.data.selectedOrder;nativeExternal(o.checkoutUrl);}
+    else if(a==='open-checkout')await openPayment(state.data.selectedOrder.id);
     else if(a==='manual-confirm'){const o=state.data.selectedOrder;dialog('Registrar recebimento externo',`<p>Confirme apenas depois da conclusão real da negociação.</p><form data-form="manual-confirm" data-id="${esc(id)}">${field('Valor recebido (R$)','amount',decimal(o.totalCents),'text','required inputmode="decimal"')}${field('Referência do contrato / comprovante','reference','','text','required minlength="5" maxlength="180"')}<button type="submit" class="button full">Registrar venda confirmada</button></form>`);}
     else if(a==='manual-cancel'){dialog('Cancelar negociação',`<p>Esta ação encerra a solicitação e devolve a disponibilidade ao produto.</p><form data-form="manual-cancel" data-id="${esc(id)}"><button type="submit" class="button full">Confirmar cancelamento</button></form>`);}
     else if(a==='fulfill'){dialog('Atualizar entrega',`<form data-form="fulfill" data-id="${esc(id)}">${select('Etapa','fulfillment',[['processing','Em preparação'],['shipped','Enviado'],['completed','Concluído']],state.data.selectedOrder.fulfillment)}<button type="submit" class="button full">Salvar etapa</button></form>`);}
@@ -343,6 +533,7 @@ document.addEventListener('click',async event=>{
         ${owner()&&requested?field('Comissão aprovada (%)','affiliate',decimal(p.affiliateBp||0),'text','required inputmode="decimal"'):''}
         <p>${requested?'O vendedor solicitou afiliados. Comissão zero mantém a indicação desativada.':'O vendedor não solicitou afiliados.'}</p>
         <button type="submit" class="button full">Salvar publicação</button>
+        ${owner()&&state.commerce.promotionsEnabled?'<button type="button" class="button secondary full gap-top" data-action="manage-promotion" data-id="'+esc(id)+'">Gerenciar destaque</button>':''}
       </form>`);
     }
     else if(a==='payout'){const c=state.data.commissions.find(c=>c.id===id);dialog('Registrar repasse externo',`<p>Pendente de repasse: <strong>${money(c.earnedCents-c.paidCents)}</strong>. Efetue a transferência no seu provedor e registre a referência aqui.</p><form data-form="payout" data-id="${esc(id)}">${field('Valor transferido (R$)','amount',decimal(c.earnedCents-c.paidCents),'text','required inputmode="decimal"')}${field('ID do comprovante / transferência','reference','','text','required minlength="5" maxlength="180"')}<button type="submit" class="button full">Registrar transferência realizada</button></form>`);}
@@ -371,6 +562,34 @@ document.addEventListener('submit',async event=>{
     if(type==='profile'){await api('/profile',{method:'PUT',body:{fullName:val(f,'fullName'),documentNumber:val(f,'documentNumber'),phone:val(f,'phone'),address:val(f,'address'),seller:checked(f,'seller'),affiliate:checked(f,'affiliate'),acceptTerms:checked(f,'acceptTerms'),termsVersion:f.dataset.termsVersion}});await loadMe();}
     else if(type==='settings'){await api('/admin/settings',{method:'PUT',body:{brand:val(f,'brand'),platformFeeBp:cents(val(f,'fee')),categories:val(f,'categories').split('\n').map(x=>x.trim()).filter(Boolean),termsVersion:val(f,'termsVersion'),termsText:val(f,'termsText'),privacyText:val(f,'privacyText'),maintenance:checked(f,'maintenance'),marketplaceEnabled:checked(f,'marketplaceEnabled'),affiliatesEnabled:checked(f,'affiliatesEnabled'),projectsEnabled:checked(f,'projectsEnabled'),paymentsEnabled:checked(f,'paymentsEnabled'),expectedRevision:Number(f.dataset.revision)}});await loadMe();}
     else if(type==='mercadopago'){await api('/admin/integrations/mercadopago',{method:'PUT',body:{accessToken:val(f,'accessToken'),webhookSecret:val(f,'webhookSecret'),clientId:val(f,'clientId'),clientSecret:val(f,'clientSecret'),environment:val(f,'environment'),expectedRevision:Number(f.dataset.revision)}});await loadMe();}
+    else if(type==='commerce-settings'){
+      const flags=['promotionsEnabled','invitesEnabled','stripeCard','stripePix','mpCredit','mpDebit','mpPix'];
+      const controls=Object.fromEntries(flags.map(flag=>[flag,checked(f,flag)]));
+      const config=await api('/admin/commerce',{method:'PUT',body:{...controls,inviteRewardCents:cents(val(f,'inviteReward')),expectedRevision:Number(f.dataset.revision)}});
+      state.commerce=config;
+    }
+    else if(type==='promotion-plan')await api('/admin/promotion-plans'+(id?'/'+id:''),{method:id?'PUT':'POST',body:{
+      title:val(f,'title'),priceCents:cents(val(f,'price')),slots:Number(val(f,'slots')),days:Number(val(f,'days')),enabled:checked(f,'enabled'),expectedRevision:Number(f.dataset.revision)
+    }});
+    else if(type==='request-promotion')await api('/products/'+id+'/promotion',{method:'POST',body:{purchaseId:val(f,'purchaseId')}});
+    else if(type==='manage-promotion')await api('/admin/products/'+id+'/promotion',{method:'PUT',body:{action:val(f,'action'),days:Number(val(f,'days'))}});
+    else if(type==='manage-invite')await api('/admin/invites/'+id,{method:'PUT',body:{action:val(f,'action'),reference:val(f,'reference')}});
+    else if(type==='stripe-seller')await api('/admin/users/'+id+'/stripe',{method:'PUT',body:{accountId:val(f,'accountId')}});
+    else if(type==='commerce-checkout'){
+      f.querySelector('[data-checkout-error]').textContent='';
+      const payload={paymentMethod:val(f,'method'),expectedTotalCents:Number(f.dataset.total),client:checkoutClient()};
+      const promotion=f.dataset.kind==='promotion';
+      if(promotion){payload.planId=id;payload.planRevision=Number(f.dataset.revision);}
+      else{
+        payload.productId=id;const referral=new URLSearchParams(location.search);
+        payload.affiliateId=referral.get('product')===id?referral.get('ref')||'':'';
+      }
+      const result=await api(promotion?'/promotion-orders':'/orders',{method:'POST',headers:{'Idempotency-Key':f.dataset.key},body:payload});
+      const pendingCheckout=result.checkoutUrl||await api('/orders/'+result.id).then(order=>['pending','awaiting_checkout'].includes(order.paymentStatus)&&order.checkoutUrl);
+      if(pendingCheckout)await openPayment(result.id);
+      else {location.hash='pedidos';toast('Consulte seu pedido para ver o status.');}
+      return;
+    }
     else if(type==='product'){
       const existing=Array.from(f.querySelectorAll('[name="keepPhoto"]:checked'),item=>item.value);
       const files=selectedPhotos.get(f)||[];
@@ -381,12 +600,12 @@ document.addEventListener('submit',async event=>{
       if(url)images.push(url);
       await api('/products'+(id?'/'+id:''),{method:id?'PUT':'POST',body:{
         title:val(f,'title'),description:val(f,'description'),category:val(f,'category'),priceCents:cents(val(f,'price').replace(/\./g,'').replace(/,$/,'')),
-        affiliateRequested:f.elements.affiliateRequested.checked,saleMode:val(f,'saleMode'),stock:Number(val(f,'stock')),images
+        affiliateRequested:f.elements.affiliateRequested.checked,saleMode:val(f,'saleMode'),stock:Number(val(f,'stock')),images,listingUrl:val(f,'listingUrl')
       }});
     }
     else if(type==='buy'){
       const q=new URLSearchParams(location.search);let ref=q.get('product')===id?q.get('ref')||'':'';
-      const result=await api('/orders',{method:'POST',headers:{'Idempotency-Key':f.dataset.key},body:{productId:id,affiliateId:ref,client:isNative()?adminApp()?'android-adm':'android':'web'}});
+      const result=await api('/orders',{method:'POST',headers:{'Idempotency-Key':f.dataset.key},body:{productId:id,affiliateId:ref,client:checkoutClient()}});
       modal.close();if(result.checkoutUrl)nativeExternal(result.checkoutUrl);else{toast('Pedido registrado.');location.hash='pedidos';await route();await orderDialog(result.id);}return;
     }
     else if(type==='moderate')await api('/admin/products/'+id+'/status',{method:'PUT',body:{status:val(f,'status'),...(f.elements.affiliate?{affiliateBp:cents(val(f,'affiliate'))}:{})}});
@@ -399,9 +618,31 @@ document.addEventListener('submit',async event=>{
     else if(type==='project')await api('/admin/projects',{method:'POST',body:{id,title:val(f,'title'),description:val(f,'description'),minimumCents:cents(val(f,'minimum')),targetCents:cents(val(f,'target')),estimatedMonthlyBp:cents(val(f,'estimate')),status:val(f,'status'),image:val(f,'image')}});
     else if(type==='interest')await api('/project-requests',{method:'POST',body:{projectId:id,amountCents:cents(val(f,'amount'))}});
     modal.close();toast(type==='interest'?'Interesse enviado. Nenhum valor foi cobrado.':'Alteração registrada na central.');await route();await poll();
-  }catch(e){if(modal.open&&modal.contains(f))dialogError(e);else toast(e.message,true);}finally{if(f.isConnected)busy(f,false);}
+  }catch(e){
+    const checkoutError=f.querySelector('[data-checkout-error]');
+    if(checkoutError){
+      checkoutError.textContent=e.message;
+      if(e.code==='PROFILE_REQUIRED'){
+        const profile=document.createElement('a');
+        profile.href='#perfil';
+        profile.textContent=' Completar perfil';
+        checkoutError.append(profile);
+      }
+      if(e.code==='STRIPE_CHECKOUT_REJECTED')f.dataset.key=crypto.randomUUID().replace(/-/g,'');
+    }
+    else if(modal.open&&modal.contains(f))dialogError(e);else toast(e.message,true);
+  }finally{if(f.isConnected)busy(f,false);}
 });
-document.addEventListener('input',event=>{if(!['product-search','category-filter'].includes(event.target.id))return;const q=(document.querySelector('#product-search')?.value||'').toLocaleLowerCase('pt-BR'),category=document.querySelector('#category-filter')?.value;const list=state.data.catalog.filter(p=>(!category||p.category===category)&&`${p.title} ${p.description}`.toLocaleLowerCase('pt-BR').includes(q));document.querySelector('#product-results').innerHTML=productCards(list,location.hash==='#catalogo');});
+function renderAdminCatalog(){
+  const root=document.querySelector('#product-results');
+  if(!root)return;
+  const query=(document.querySelector('#product-search')?.value||'').toLocaleLowerCase('pt-BR');
+  const category=document.querySelector('#category-filter')?.value;
+  const list=state.data.catalog.filter(p=>(!category||p.category===category)&&`${p.title} ${p.description}`.toLocaleLowerCase('pt-BR').includes(query));
+  document.querySelector('#admin-catalog-count').textContent=`${state.data.catalog.length} produtos carregados`;
+  root.innerHTML=productCards(list,true);
+}
+document.addEventListener('input',event=>{if(['product-search','category-filter'].includes(event.target.id))renderAdminCatalog();});
 function renderStoreResults(){
   const cards=document.querySelector('#store-cards');
   if(!cards)return;
@@ -450,11 +691,14 @@ window.completeMobileLogin=async(code,verifier)=>{try{const r=await api('/mobile
 window.onNativeReturn=async(orderId)=>{if(!state.user){state.pendingNativeOrder=orderId;toast('Entre na sua conta para conferir o pedido.');return;}try{location.hash='pedidos';await route();await orderDialog(orderId);}catch(e){toast(e.message,true);}};
 async function boot(){
   try{
-    const sharedProduct=new URLSearchParams(location.search).get('product');
+    const entry=new URLSearchParams(location.search);
+    const invitation=entry.get('convite');
+    if(/^[\w-]{24}$/.test(invitation||''))sessionStorage.setItem('sam.invite',invitation);
+    const sharedProduct=entry.get('product');
     if(sharedProduct&&['','#explorar'].includes(location.hash)&&/^[\w-]{1,128}$/.test(sharedProduct)){
       history.replaceState(history.state,'',`#${productRoute(sharedProduct)}`);
     }
-    const result=await api('/bootstrap',{anonymous:true});state.configured=result.configured;state.cfg=result.settings;
+    const result=await api('/bootstrap',{anonymous:true});state.configured=result.configured;state.cfg=result.settings;state.commerce=result.commerce||{};state.version=result.version||'0.1.5';
     if(state.configured){state.auth=getAuth(initializeApp(result.firebase));state.auth.languageCode='pt-BR';onAuthStateChanged(state.auth,async user=>{
       try{if(user){await loadMe();if(state.user.isAdmin&&!sessionStorage.getItem('sam.mode'))state.mode='admin';modal.close();if(state.signingUp&&!state.user.completed)location.hash='perfil';else if(admin()&&(adminApp()||(!location.hash||location.hash==='#explorar')))location.hash='central';state.signingUp=false;await route();await poll();const returned=state.pendingNativeOrder||new URLSearchParams(location.search).get('order');if(returned&&!state.openedReturnOrder){state.openedReturnOrder=true;state.pendingNativeOrder='';await orderDialog(returned);}if(isNative())window.SamNative.webReady();}
         else{state.user=null;state.mode='user';state.notifications=[];state.notificationInitialized=false;await route();if(isNative())window.SamNative.webReady();}}

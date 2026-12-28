@@ -5,7 +5,15 @@ export class MemoryStore {
   async remove(t,i){this.data.delete(`${t}/${i}`);}
   async list(t,filters=[],cursor='',limit=100){
     let items=[...this.data.entries()].filter(([k])=>k.startsWith(t+'/')).map(([k,d])=>({...structuredClone(d),id:k.slice(t.length+1)}));
-    for(const [f,op,v] of filters)items=items.filter(d=>op==='=='?d[f]===v:op==='array-contains'?d[f]?.includes(v):op==='array-contains-any'?v.some(x=>d[f]?.includes(x)):false);
+    for(const [field,operation,value] of filters)items=items.filter(document=>{
+      const current=field.split('.').reduce((parent,part)=>parent?.[part],document);
+      if(operation==='==')return current===value;
+      if(operation==='>')return current>value;
+      if(operation==='in')return value.includes(current);
+      if(operation==='array-contains')return current?.includes(value);
+      if(operation==='array-contains-any')return value.some(item=>current?.includes(item));
+      return false;
+    });
     items.sort((a,b)=>a.id.localeCompare(b.id));if(cursor)items=items.filter(x=>x.id>cursor);return {items:items.slice(0,limit),nextCursor:items.length>limit?items[limit-1].id:null};
   }
   async transaction(fn){

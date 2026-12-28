@@ -1,10 +1,12 @@
-# SAM CONECTA · primeira versão 0.1.0
+# SAM CONECTA · versão web 0.1.5
 
 Marketplace em português com vendedores, afiliados, painel web principal e dois aplicativos Android conectados ao mesmo servidor. Nome inicial editável pelo proprietário.
 
 **Entrega de código e APKs, ainda sem conexão às suas contas.** Não há produtos, contas, saldos, pagamentos nem rendimentos fictícios. A tela inicial informa quando o Firebase ainda não foi configurado.
 
 Comece por [GUIA-DE-IMPLANTACAO.md](docs/GUIA-DE-IMPLANTACAO.md). As decisões de comunicação entre canais estão em [ARQUITETURA.md](docs/ARQUITETURA.md), e os conectores em [CONECTORES.md](docs/CONECTORES.md).
+
+A versão 0.1.5 acrescenta o checkout do SAM, Stripe opcional, links em anúncios, pacotes de destaque e recompensas por convites. Os controles ficam em **ADM → Promoções e pagamentos**. [Guia de comércio e pagamentos](docs/COMERCIO-0.1.5.md)
 
 ## Incluído
 
@@ -25,11 +27,11 @@ Comece por [GUIA-DE-IMPLANTACAO.md](docs/GUIA-DE-IMPLANTACAO.md). As decisões d
 
 - Credenciais reais, publicação em Netlify/Firebase, instalação física e pagamento de ponta a ponta ainda precisam ser feitos com a sua conta.
 - O teste de conexão confirma capacidades específicas; não declara um serviço “100% operante”.
-- Somente Firebase e Mercado Pago possuem conectores implementados. Outra API exige código de adaptação. A troca de banco não é automática.
+- Os conectores disponíveis são Firebase, Mercado Pago e Stripe. Criptomoedas aguardam a integração do provedor.
 - Notificações com o aplicativo fechado e push remoto FCM ainda não estão implementados.
 - O repasse ao afiliado é uma transferência externa registrada no ADM. O sistema não executa o Pix de repasse.
 - Aportes não são cobrados e rendimentos não são distribuídos nesta versão. O módulo registra projetos e interesse, sem criar titularidade sobre imóveis.
-- Estornos são iniciados no Mercado Pago; a plataforma recebe o novo estado. Há consulta manual de reconciliação, sem varredura financeira automática em segundo plano.
+- Estornos são iniciados no provedor de pagamento. A plataforma recebe o novo estado e oferece consulta manual de reconciliação.
 - A reconexão OAuth do vendedor é solicitada quando o token expira; a renovação por refresh token ainda não é automática.
 - Pedidos online com falha de criação do checkout ficam reservados para revisão. Não há liberação automática dessas reservas sem conferência do provedor.
 - CPF/CNPJ informado não equivale a identidade verificada. Não há KYC documental, antifraude próprio, emissão fiscal, cálculo de frete ou logística integrada.
