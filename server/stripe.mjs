@@ -11,6 +11,7 @@ export function trustedCheckout(value,provider){
     const url=new URL(value);
     if(url.protocol!=='https:'||url.username||url.password||url.port)return false;
     if(provider==='stripe')return url.hostname==='checkout.stripe.com';
+    if(provider==='nowpayments')return ['nowpayments.io','www.nowpayments.io'].includes(url.hostname)&&/^\/payment\/?$/.test(url.pathname);
     return ['mercadopago.com','mercadopago.com.br'].some(host=>url.hostname===host||url.hostname.endsWith('.'+host));
   }catch{return false;}
 }

@@ -12,6 +12,14 @@ export function text(v,min=0,max=300){assert(typeof v==='string'&&v.trim().lengt
 export function integer(v,min=0,max=10000000000){assert(Number.isSafeInteger(v)&&v>=min&&v<=max,400,'INVALID_NUMBER','Valor numérico inválido.');return v;}
 export function key(v){assert(typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v),400,'INVALID_ID','Identificador inválido.');return v;}
 export function boolean(v){assert(typeof v==='boolean',400,'INVALID_BOOLEAN','Informe verdadeiro ou falso.');return v;}
+export async function readProviderEvent(request){
+  const raw=await request.text();
+  assert(Buffer.byteLength(raw)<=600000,413,'BODY_TOO_LARGE','Notificação muito grande.');
+  let body;
+  try{body=JSON.parse(raw);}catch{throw new AppError(400,'INVALID_JSON','Notificação inválida.');}
+  assert(body&&typeof body==='object'&&!Array.isArray(body),400,'INVALID_JSON','Notificação inválida.');
+  return body;
+}
 export function https(v){if(!v)return '';let u;try{u=new URL(v);}catch{}assert(u?.protocol==='https:'&&!u.username&&!u.password,400,'INVALID_URL','Use uma URL HTTPS válida.');return u.href;}
 export function image(v){if(!v)return '';assert(typeof v==='string'&&v.length<=360000,400,'IMAGE_SIZE','Imagem muito grande. Use até 250 KB.');if(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)||/^\/api\/images\/[A-Za-z0-9_-]+$/.test(v))return v;return https(v);}
 export const defaults={brand:'SAM CONECTA',revision:0,maintenance:false,marketplaceEnabled:true,affiliatesEnabled:true,projectsEnabled:false,paymentsEnabled:false,platformFeeBp:0,categories:['Casa e decoração','Beleza e cuidados','Tecnologia','Veículos','Imóveis','Serviços','Outros'],termsVersion:'rascunho-1',termsText:'',privacyText:'',updatedAt:null};
@@ -66,7 +74,7 @@ export function validWebhook({signature,requestId,dataId,secret}){
 }
 const receivedMethods=new Map([
   ['credit_card','credit'],['debit_card','debit'],['prepaid_card','prepaid'],['card','card'],
-  ['account_money','balance'],['bank_transfer','transfer'],
+  ['account_money','balance'],['bank_transfer','transfer'],['crypto','crypto'],
 ]);
 export function paymentTransition(order,payment){
   assert(String(payment.external_reference)===order.id,409,'PAYMENT_REFERENCE','Pagamento não corresponde ao pedido.');
@@ -92,6 +100,7 @@ export function paymentTransition(order,payment){
 export const providerRegistry=[
   {id:'firebase',kind:'database',name:'Firebase',implemented:true,capabilities:['Autenticação','Leitura','Gravação'],description:'Base central desta versão. Alteração do projeto exige migração e configuração do servidor.'},
   {id:'mercadopago',kind:'payment',name:'Mercado Pago',implemented:true,capabilities:['Checkout Pro','Webhook assinado','OAuth vendedor','Split 1:1'],description:'Teste de autenticação separado da homologação de pagamentos.'},
+  {id:'nowpayments',kind:'payment',name:'NOWPayments',implemented:true,capabilities:['Criptomoedas','Checkout hospedado','IPN assinado'],description:'Configurável no painel de comércio para vendas próprias e pacotes.'},
   {id:'stripe',kind:'payment',name:'Stripe',implemented:true,capabilities:['Checkout','Cartão','Pix','Webhook assinado','Stripe Connect'],description:'Configurável nos controles de Pagamentos.'},
   {id:'asaas',kind:'payment',name:'Asaas',implemented:false,capabilities:[],description:'Requer um conector adicional.'},
   {id:'other-database',kind:'database',name:'Outro banco de dados',implemented:false,capabilities:[],description:'Requer adaptador, cópia dos dados e validação antes da troca.'}

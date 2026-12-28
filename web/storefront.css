@@ -281,6 +281,7 @@
 .payment-mark { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 7px; background: #f3e8df; color: #5b3b30; font-weight: 650; }
 .payment-mark svg { width: 16px; height: 16px; }
 .payment-mark-pix { color: #21665e; background: #e0f1ed; }
+.payment-mark-crypto { color: #754507; background: #fff1d8; }
 [data-checkout-error]:not(:empty) { margin-bottom: 12px; color: #8f2a22; }
 .commerce-provider-settings { border-left: 1px solid var(--line); padding-left: 18px; }
 #toasts { pointer-events: none; }

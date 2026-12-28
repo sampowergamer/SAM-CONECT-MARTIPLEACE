@@ -148,7 +148,8 @@ export function storefrontProfile(user, settings, initials) {
   const termsPublished = Boolean(settings.termsText && settings.privacyText);
   return `<header class="store-profile-header">
     <span class="store-avatar" aria-hidden="true">${esc(initials)}</span>
-    <div><h1>Meu perfil</h1><p>${user.fullName ? esc(user.fullName) : 'Gerencie seu cadastro e suas preferências.'}</p></div>
+    <div><h1>Meu perfil</h1><p>${user.fullName ? esc(user.fullName) : 'Gerencie seu cadastro e suas preferências.'}</p>
+      ${user.completed?button('Chave Pix para receber','pix-destination','secondary small'):''}</div>
   </header>
   ${user.emailVerified ? '' : `<div class="store-profile-reminder"><span>Confirme seu e-mail para comprar.</span>${button('Enviar confirmação','verify-email','secondary small')}</div>`}
   <form class="store-profile-form" data-form="profile" data-terms-version="${esc(settings.termsVersion)}">

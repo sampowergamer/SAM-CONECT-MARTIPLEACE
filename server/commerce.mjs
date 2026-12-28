@@ -1,7 +1,7 @@
 import {assert,boolean,defaults,hash,id,integer,key,now,ready,text} from './domain.mjs';
 import {trustedCheckout} from './stripe.mjs';
 
-const commerceDefaults={revision:0,promotionsEnabled:false,invitesEnabled:false,inviteRewardCents:0,stripeCard:false,stripePix:false,mpCredit:false,mpDebit:false,mpPix:false};
+const commerceDefaults={revision:0,promotionsEnabled:false,invitesEnabled:false,inviteRewardCents:0,stripeCard:false,stripePix:false,mpCredit:false,mpDebit:false,mpPix:false,mpPayoutsEnabled:false,nowPaymentsEnabled:false};
 const isCurrent=promotion=>promotion?.endsAt&&Date.parse(promotion.endsAt)>Date.now();
 const usablePack=order=>order?.kind==='promotion'&&order.paymentStatus==='paid'&&order.liveMode===true;
 const clientName=value=>['android','android-adm'].includes(value)?value:'web';
@@ -15,13 +15,17 @@ export class Commerce {
     const fields=['promotionsEnabled','invitesEnabled','stripeCard','stripePix','mpCredit','mpDebit','mpPix'];
     const next=Object.fromEntries(fields.map(name=>[name,boolean(body[name])]));
     next.inviteRewardCents=integer(body.inviteRewardCents??0,next.invitesEnabled?1:0);
+    if(body.mpPayoutsEnabled!==undefined)next.mpPayoutsEnabled=boolean(body.mpPayoutsEnabled);
+    if(body.nowPaymentsEnabled!==undefined)next.nowPaymentsEnabled=boolean(body.nowPaymentsEnabled);
+    if(next.mpPayoutsEnabled)assert(this.service.mpPayouts.configured(),409,'MP_PAYOUT_SETUP','Configure o Access Token Payouts e a chave Ed25519 na Netlify.');
+    if(next.nowPaymentsEnabled&&!(await this.settings()).nowPaymentsEnabled)await this.service.nowPayments.check();
     if(next.stripeCard||next.stripePix)assert(this.service.stripe.live()||this.service.env.STRIPE_ALLOW_TEST_CHECKOUT==='true',409,'STRIPE_ENVIRONMENT','Configure as credenciais de produção da Stripe para habilitar este meio.');
     if(next.stripeCard)await this.service.stripe.methodConfiguration('stripe-card');
     if(next.stripePix)await this.service.stripe.methodConfiguration('stripe-pix');
     return this.store.transaction(async tx=>{
       const previous=await this.settings(tx);
       assert(previous.revision===body.expectedRevision,409,'CONFIG_CHANGED','As configurações mudaram. Atualize e tente novamente.');
-      const updated={...next,revision:previous.revision+1,updatedAt:now()};
+      const updated={mpPayoutsEnabled:previous.mpPayoutsEnabled,nowPaymentsEnabled:previous.nowPaymentsEnabled,...next,revision:previous.revision+1,updatedAt:now()};
       tx.set('settings','commerce',updated);
       this.service.audit(tx,user,'commerce.updated','commerce',{revision:updated.revision});
       return updated;
@@ -34,11 +38,13 @@ export class Commerce {
       const methods=[config.mpCredit?'credit':'',config.mpDebit?'debit':'',config.mpPix?'pix':''].filter(Boolean);
       options.push({id:'mercadopago',provider:'Mercado Pago',methods});
     }
-    if(!this.service.stripe.live()&&this.service.env.STRIPE_ALLOW_TEST_CHECKOUT!=='true')return options;
+    const crypto=platform&&config.nowPaymentsEnabled&&this.service.nowPayments.configured()
+      ? [{id:'nowpayments',provider:'NOWPayments',methods:['crypto']}]:[];
+    if(!this.service.stripe.live()&&this.service.env.STRIPE_ALLOW_TEST_CHECKOUT!=='true')return [...options,...crypto];
     if(!platform&&!await this.store.get('privateStripeSellers',sellerId))return options;
     if(config.stripeCard&&this.service.stripe.configured('stripe-card'))options.push({id:'stripe-card',provider:'Stripe',methods:['credit','debit'],test:!this.service.stripe.live()});
     if(config.stripePix&&this.service.stripe.configured('stripe-pix'))options.push({id:'stripe-pix',provider:'Stripe',methods:['pix'],test:!this.service.stripe.live()});
-    return options;
+    return [...options,...crypto];
   }
   async stripeForSeller(user,sellerUid,accountId){
     this.service.owner(user,true);
@@ -214,6 +220,8 @@ export class Commerce {
         updated={...reward,state:'rejected'};
       }else{
         assert(body.action==='paid'&&reward.state==='approved',409,'REWARD_STATE','Somente recompensas aprovadas podem ter repasse registrado.');
+        const config=await this.settings(tx);
+        assert(!reward.pendingPixId&&!config.mpPayoutsEnabled,409,'PAYOUT_PENDING','Use o fluxo de repasse Mercado Pago para este convite.');
         updated={...reward,state:'paid',paidAt:now(),paymentReference:text(body.reference,5,180)};
       }
       tx.set('invitationRewards',uid,updated);

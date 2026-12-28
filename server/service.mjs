@@ -3,9 +3,21 @@ import {MercadoPago} from './mercadopago.mjs';
 import {FirebaseImages} from './images.mjs';
 import {StripeGateway} from './stripe.mjs';
 import {Commerce} from './commerce.mjs';
+import {NowPayments} from './nowpayments.mjs';
+import {MercadoPagoPayouts} from './mercadopago-payouts.mjs';
+import {PixTransfers} from './pix-transfers.mjs';
 
 export class Service {
-  constructor(store,auth,env,provider,images,stripe){this.store=store;this.auth=auth;this.env=env;this.mp=provider||new MercadoPago(store,env);this.images=images||new FirebaseImages(store,env);this.stripe=stripe||new StripeGateway(env);this.commerce=new Commerce(this);}
+  constructor(store,auth,env,provider,images,stripe,{nowPayments,mpPayouts}={}){
+    this.store=store;this.auth=auth;this.env=env;
+    this.mp=provider||new MercadoPago(store,env);
+    this.images=images||new FirebaseImages(store,env);
+    this.stripe=stripe||new StripeGateway(env);
+    this.nowPayments=nowPayments||new NowPayments(env);
+    this.mpPayouts=mpPayouts||new MercadoPagoPayouts(env);
+    this.commerce=new Commerce(this);
+    this.pix=new PixTransfers(this,this.mpPayouts);
+  }
   async settings(){return {...defaults,...await this.store.get('settings','public')};}
   async user(request,inviteCode){
     const bearer=request.headers.get('authorization')||'';assert(bearer.startsWith('Bearer '),401,'LOGIN_REQUIRED','Entre na sua conta.');
@@ -98,6 +110,7 @@ export class Service {
   }
   checkoutAllowed(method,settings,config){
     if(method==='mercadopago')assert(settings.paymentsEnabled&&this.env.PAYMENTS_ENABLED==='true',409,'PAYMENTS_DISABLED','Os pagamentos pelo Mercado Pago estão desativados.');
+    else if(method==='nowpayments')assert(config.nowPaymentsEnabled&&this.nowPayments.configured(),409,'PAYMENT_METHOD','O pagamento em criptomoedas está desativado.');
     else assert((method==='stripe-card'&&config.stripeCard||method==='stripe-pix'&&config.stripePix)&&this.stripe.configured(method),409,'PAYMENT_METHOD','Este meio de pagamento está desativado.');
   }
   async prepareCheckout(method,{sellerId='',platform=false}={}){
@@ -106,6 +119,10 @@ export class Service {
       const account=sellerId?null:await this.mp.account(credentials.accessToken);
       const seller=account?{accessToken:credentials.accessToken,collectorId:String(account.id)}:await this.mp.sellerCredentials(sellerId,platform?sellerId:'');
       return {...seller,provider:'mercadopago',liveMode:credentials.environment==='production',useSplit:!platform};
+    }
+    if(method==='nowpayments'){
+      assert(platform,409,'NOW_SELLER','Este vendedor recebe pelo Mercado Pago.');
+      return {provider:'nowpayments',collectorId:'nowpayments-platform',liveMode:true,useSplit:false};
     }
     assert(['stripe-card','stripe-pix'].includes(method),400,'PAYMENT_METHOD','Meio de pagamento inválido.');
     assert(this.stripe.live()||this.env.STRIPE_ALLOW_TEST_CHECKOUT==='true',409,'STRIPE_ENVIRONMENT','Use as credenciais de produção da Stripe para receber pagamentos.');
@@ -120,13 +137,17 @@ export class Service {
   }
   async startCheckout(order,gateway,returnToken){
     try{
-      const checkout=gateway.provider==='stripe'?await this.stripe.checkout(order,gateway.configuration,returnToken):await this.mp.checkout(order,gateway.accessToken,returnToken);
+      let checkout;
+      if(gateway.provider==='stripe')checkout=await this.stripe.checkout(order,gateway.configuration,returnToken);
+      else if(gateway.provider==='nowpayments')checkout=await this.nowPayments.checkout(order,returnToken);
+      else checkout=await this.mp.checkout(order,gateway.accessToken,returnToken);
       await this.store.transaction(async tx=>{const current=await tx.get('orders',order.id);tx.set('orders',order.id,{...current,...checkout,paymentStatus:current.paymentStatus==='awaiting_checkout'?'pending':current.paymentStatus,updatedAt:now()});});
       return {id:order.id,...checkout};
     }catch(error){
       const rejected=await this.store.transaction(async tx=>{
         const current=await tx.get('orders',order.id);
-        const rejectedByProvider=error instanceof AppError&&error.code==='STRIPE_CHECKOUT_REJECTED'&&current.paymentStatus==='awaiting_checkout'&&!current.stripeSessionId;
+        const rejectedByProvider=error instanceof AppError&&['STRIPE_CHECKOUT_REJECTED','NOW_CHECKOUT_REJECTED'].includes(error.code)
+          &&current.paymentStatus==='awaiting_checkout'&&!current.stripeSessionId&&!current.nowInvoiceId;
         if(rejectedByProvider){
           const product=current.inventoryState==='reserved'?await tx.get('products',current.productId):null;
           if(product)tx.set('products',product.id,{...product,stock:product.stock+1});
@@ -183,6 +204,9 @@ export class Service {
     return this.store.transaction(async tx=>{
       const o=await tx.get('orders',key(orderId));assert(o&&o.saleMode==='online',404,'NOT_FOUND','Pedido não encontrado.');
       assert((o.paymentProvider||'mercadopago')===provider,409,'PAYMENT_PROVIDER','O provedor não corresponde ao pedido.');
+      if(provider==='nowpayments'&&o.paymentId===String(payment.id)&&(
+        o.paymentStatus==='refunded'||o.paymentStatus==='paid'&&!['approved','refunded'].includes(payment.status)
+      ))return o;
       const transition=paymentTransition(o,payment);
       if(provider==='stripe'&&transition&&o.paymentId===transition.paymentId&&o.paymentStatus===transition.paymentStatus&&o.refundedCents===transition.refundedCents){
         const next={...o,paymentUpdatedAt:transition.paymentUpdatedAt,...(transition.receivedMethod?{receivedMethod:transition.receivedMethod}:{})};
@@ -200,7 +224,9 @@ export class Service {
       if(paid&&inventoryState==='released'){if(p&&p.stock>0)tx.set('products',p.id,{...p,stock:p.stock-1});else attention=true;inventoryState='consumed';}
       else if(paid&&inventoryState==='reserved')inventoryState='consumed';
       else if(['cancelled','rejected'].includes(transition.paymentStatus)&&inventoryState==='reserved'){if(p)tx.set('products',p.id,{...p,stock:p.stock+1});inventoryState='released';}
-      const next={...o,...transition,inventoryState,needsAttention:attention,...(provider==='stripe'?{stripeSessionId:payment.id}:{})};tx.set('orders',o.id,next);
+      const next={...o,...transition,inventoryState,needsAttention:attention,...(provider==='stripe'?{stripeSessionId:payment.id}:{}),
+        ...(provider==='nowpayments'?{cryptoReview:payment.providerReview===true}:{}),
+      };tx.set('orders',o.id,next);
       if(o.affiliateId)tx.set('commissions',o.id,{...ledger,orderId:o.id,affiliateId:o.affiliateId,productTitle:o.productTitle,earnedCents:transition.commissionCents,paidCents:ledger?.paidCents||0,paymentStatus:transition.paymentStatus,updatedAt:now()});
       this.notice(tx,hash(`${o.id}:${transition.paymentId}:${transition.paymentUpdatedAt}:${transition.paymentStatus}`),'Pagamento atualizado',`${o.productTitle}: ${{paid:'pago',pending:'pendente',rejected:'recusado',cancelled:'cancelado',refunded:'estornado',partially_refunded:'estorno parcial',charged_back:'contestação',disputed:'em contestação'}[transition.paymentStatus]||transition.paymentStatus}.`,['admin',...o.members],o.id);
       return next;
@@ -222,6 +248,10 @@ export class Service {
       const payment=await this.stripe.payment(o);
       return payment?this.settle(o.id,payment,'stripe'):o;
     }
+    if(o.paymentProvider==='nowpayments'){
+      const payment=await this.nowPayments.payment(o);
+      return payment?this.settle(o.id,payment,'nowpayments'):o;
+    }
     const token=await this.orderToken(o),payments=await this.mp.findPayments(o,token);let result=o;for(const p of payments)result=await this.settle(o.id,p);return result;
   }
   async stripeWebhook(request){
@@ -231,6 +261,15 @@ export class Service {
     assert(order?.paymentProvider==='stripe',404,'NOT_FOUND','Pedido da Stripe não encontrado.');
     const payment=await this.stripe.payment(order,event.sessionId,event.eventType);
     await this.settle(order.id,payment,'stripe');
+    return {received:true};
+  }
+  async nowPaymentsWebhook(request){
+    const event=await this.nowPayments.webhook(request);
+    if(!event)return {received:true,ignored:true};
+    const order=await this.store.get('orders',key(event.orderId));
+    if(order?.paymentProvider!=='nowpayments')return {received:true,ignored:true};
+    const payment=await this.nowPayments.payment(order,event.id,event.invoiceId);
+    await this.settle(order.id,payment,'nowpayments');
     return {received:true};
   }
   async webhook(request,url){
@@ -267,7 +306,9 @@ export class Service {
     const method=request.method;
     const imageRoute=path.match(/^\/images\/([\w-]+)$/);if(imageRoute&&method==='GET')return this.images.read(imageRoute[1]);
     if(path==='/webhooks/mercadopago'&&method==='POST')return this.webhook(request,url);
+    if(path==='/webhooks/mercadopago-payouts'&&method==='POST')return this.pix.webhook(request,url);
     if(path==='/webhooks/stripe'&&method==='POST')return this.stripeWebhook(request);
+    if(path==='/webhooks/nowpayments'&&method==='POST')return this.nowPaymentsWebhook(request);
     if(path==='/checkout/redirect'&&method==='GET')return this.commerce.followCheckout(url.searchParams.get('token'));
     if(path==='/oauth/mercadopago/callback'&&method==='GET'){
       await this.mp.oauthFinish(url.searchParams.get('code'),url.searchParams.get('state'));return {redirect:`${this.env.APP_URL}/?connected=mercadopago#vendas`};
@@ -319,6 +360,8 @@ export class Service {
     if(path==='/profile'&&method==='PUT'){
       const input=profileInput(body,cfg);await this.store.transaction(async tx=>{const p=await tx.get('profiles',user.uid);assert(p?.status==='active',403,'SUSPENDED','Conta desativada.');tx.set('profiles',user.uid,{...p,...input,updatedAt:now()});});return {saved:true};
     }
+    if(path==='/pix-destination'&&method==='GET')return this.pix.destination(user);
+    if(path==='/pix-destination'&&method==='PUT')return this.pix.saveDestination(user,cfg,body);
     if(path==='/mobile/authorize'&&method==='POST'){
       assert(typeof body.challenge==='string'&&/^[A-Za-z0-9_-]{43}$/.test(body.challenge),400,'CHALLENGE','Solicitação de login inválida.');await this.limit(user.uid,'mobile-auth',10);const code=id();await this.store.set('mobileCodes',hash(code),{uid:user.uid,challenge:body.challenge,expiresAt:Date.now()+120000,used:false});return {code};
     }
@@ -353,7 +396,9 @@ export class Service {
     if(path==='/invites/link'&&method==='POST')return this.commerce.inviteLink(user,cfg);
     if(path==='/invites'&&method==='GET'){
       const [config,link,rewards]=await Promise.all([this.commerce.settings(),this.store.get('inviteOwners',user.uid),this.store.list('invitationRewards',[['inviterId','==',user.uid]],url.searchParams.get('cursor')||'')]);
-      return {enabled:config.invitesEnabled,rewardCents:config.inviteRewardCents,code:link?.code||'',nextCursor:rewards.nextCursor,items:rewards.items.map(({amountCents,state,createdAt,paidAt})=>({amountCents,state,createdAt,paidAt}))};
+      return {enabled:config.invitesEnabled,rewardCents:config.inviteRewardCents,code:link?.code||'',nextCursor:rewards.nextCursor,
+        items:rewards.items.map(({amountCents,state,createdAt,paidAt,pendingPixId})=>({amountCents,state:pendingPixId?'processing':state,createdAt,paidAt})),
+      };
     }
     if(path==='/seller/connect'&&method==='POST'){ready(user,cfg);assert(user.seller,403,'SELLER_REQUIRED','Ative seu perfil de vendedor.');return {url:await this.mp.oauthStart(user)};}
     if(path==='/project-requests'&&method==='POST'){
@@ -364,9 +409,15 @@ export class Service {
     requireAdmin(user);
     if(path==='/admin/commerce'&&method==='GET'){
       this.owner(user);
-      return {config:await this.commerce.settings(),stripe:{card:this.stripe.configured('stripe-card'),pix:this.stripe.configured('stripe-pix'),live:this.stripe.live()}};
+      return {config:await this.commerce.settings(),stripe:{card:this.stripe.configured('stripe-card'),pix:this.stripe.configured('stripe-pix'),live:this.stripe.live()},
+        mpPayoutsConfigured:this.mpPayouts.configured(),nowPaymentsConfigured:this.nowPayments.configured(),
+      };
     }
     if(path==='/admin/commerce'&&method==='PUT')return this.commerce.saveSettings(user,body);
+    if(path==='/admin/pix-transfers'&&method==='GET')return this.pix.list(user,url.searchParams.get('cursor')||'');
+    if(path==='/admin/pix-transfers'&&method==='POST')return this.pix.create(user,body,request.headers.get('idempotency-key'));
+    if((m=path.match(/^\/admin\/pix-transfers\/(invite|commission)\/([\w-]+)$/))&&method==='GET')return this.pix.preview(user,m[1],m[2]);
+    if((m=path.match(/^\/admin\/pix-transfers\/([\w-]+)\/sync$/))&&method==='POST')return this.pix.sync(user,m[1],body);
     if(path==='/admin/promotion-plans'&&method==='GET'){this.owner(user);return this.store.list('promotionPlans',[],url.searchParams.get('cursor')||'');}
     if(path==='/admin/promotion-plans'&&method==='POST')return this.commerce.savePlan(user,body);
     if((m=path.match(/^\/admin\/promotion-plans\/([\w-]+)$/))&&method==='PUT')return this.commerce.savePlan(user,body,m[1]);
@@ -408,7 +459,17 @@ export class Service {
     if((m=path.match(/^\/admin\/orders\/([\w-]+)$/))&&method==='PUT')return this.manualUpdate(user,m[1],body);
     if((m=path.match(/^\/admin\/commissions\/([\w-]+)\/payout$/))&&method==='POST'){
       this.owner(user);const reference=text(body.reference,5,180),amount=integer(body.amountCents,1);
-      await this.store.transaction(async tx=>{const payoutId=hash(`${m[1]}:${reference}`),previous=await tx.get('payouts',payoutId),c=await tx.get('commissions',m[1]);if(previous){assert(previous.amountCents===amount,409,'PAYOUT_REFERENCE','Essa referência já foi registrada com outro valor.');return;}assert(c&&c.earnedCents-c.paidCents>=amount,409,'BALANCE','Valor superior à comissão pendente de repasse.');tx.set('commissions',c.id,{...c,paidCents:c.paidCents+amount,updatedAt:now()});tx.set('payouts',payoutId,{orderId:c.id,affiliateId:c.affiliateId,amountCents:amount,reference,recordedBy:user.uid,createdAt:now()});this.audit(tx,user,'commission.external-payout.recorded',c.id,{amountCents:amount,reference});this.notice(tx,payoutId,'Repasse registrado','A administração registrou um repasse externo de comissão.',[c.affiliateId,'admin'],c.id);});return {saved:true};
+      await this.store.transaction(async tx=>{
+        const payoutId=hash(`${m[1]}:${reference}`),previous=await tx.get('payouts',payoutId),c=await tx.get('commissions',m[1]);
+        if(previous){assert(previous.amountCents===amount,409,'PAYOUT_REFERENCE','Essa referência já foi registrada com outro valor.');return;}
+        const config=await this.commerce.settings(tx);
+        assert(!c?.pendingPixId&&!config.mpPayoutsEnabled,409,'PAYOUT_PENDING','Use o fluxo de repasse Mercado Pago para esta comissão.');
+        assert(c&&c.earnedCents-c.paidCents>=amount,409,'BALANCE','Valor superior à comissão pendente de repasse.');
+        tx.set('commissions',c.id,{...c,paidCents:c.paidCents+amount,updatedAt:now()});
+        tx.set('payouts',payoutId,{orderId:c.id,affiliateId:c.affiliateId,amountCents:amount,reference,recordedBy:user.uid,createdAt:now()});
+        this.audit(tx,user,'commission.external-payout.recorded',c.id,{amountCents:amount,reference});
+        this.notice(tx,payoutId,'Repasse registrado','A administração registrou um repasse externo de comissão.',[c.affiliateId,'admin'],c.id);
+      });return {saved:true};
     }
     if(path==='/admin/news'&&method==='POST'){
       const nid=body.id?key(body.id):id(),data={title:text(body.title,3,160),body:text(body.body,5,10000),image:await this.images.put(body.image,user.uid),published:body.published===true,updatedAt:now()};await this.store.transaction(async tx=>{tx.set('news',nid,data);this.audit(tx,user,'news.saved',nid);});return {id:nid};

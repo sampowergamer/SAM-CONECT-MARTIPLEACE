@@ -1,24 +1,25 @@
 import {badge,button,check,date,decimal,empty,esc,field,icon,money,select,title} from './ui.js';
 
 export const creditBalance=order=>order.paymentStatus==='paid'&&order.liveMode ? Math.max(0,order.plan.slots-order.creditsUsed) : 0;
-export const inviteLabels={pending:'Em análise',approved:'Aprovado',paid:'Repassado',rejected:'Recusado'};
+export const inviteLabels={pending:'Em análise',approved:'Aprovado',paid:'Repassado',rejected:'Recusado',processing:'Pix em processamento'};
 const duration=days=>`${days} ${days===1?'dia':'dias'}`;
 const slotCount=slots=>`${slots} ${slots===1?'anúncio':'anúncios'}`;
 const action=(label,name,id,style='secondary small')=>`<button class="button ${style}" type="button" data-action="${name}" data-id="${esc(id)}">${esc(label)}</button>`;
 const destination=(label,route,style='secondary')=>`<a class="button ${style}" href="#${esc(route)}">${esc(label)}</a>`;
 const cash=(amount=0)=>decimal(amount).replace('.',',');
 
-const paymentLabels={credit:'Crédito',debit:'Débito elegível',pix:'Pix'};
-const receivedLabels={credit:'Crédito',debit:'Débito',pix:'Pix',card:'Cartão',prepaid:'Cartão pré-pago',balance:'Saldo',transfer:'Transferência'};
+const paymentLabels={credit:'Crédito',debit:'Débito elegível',pix:'Pix',crypto:'Criptomoedas'};
+const receivedLabels={credit:'Crédito',debit:'Débito',pix:'Pix',card:'Cartão',prepaid:'Cartão pré-pago',balance:'Saldo',transfer:'Transferência',crypto:'Criptomoedas'};
+const providerNames={mercadopago:'Mercado Pago',stripe:'Stripe',nowpayments:'NOWPayments'};
 
 export function orderPaymentLabel(order){
   if(order.saleMode!=='online')return '';
-  const provider=order.paymentProvider==='stripe'?'Stripe':'Mercado Pago';
+  const provider=providerNames[order.paymentProvider]||'Mercado Pago';
   return [provider,receivedLabels[order.receivedMethod]].filter(Boolean).join(' · ');
 }
 
 function paymentMarks(methods){
-  return methods.map(method=>`<span class="payment-mark payment-mark-${method}">${icon(method==='pix'?'pix':'card')}${paymentLabels[method]}</span>`).join('');
+  return methods.map(method=>`<span class="payment-mark payment-mark-${method}">${icon(method==='crypto'?'coin':method==='pix'?'pix':'card')}${paymentLabels[method]}</span>`).join('');
 }
 
 export function checkoutReview({item,options,kind,user,brand}){
@@ -83,7 +84,7 @@ export function promoteForm(product,orders){
 export function invitesPage(data,origin){
   const url=new URL('/',origin);
   if(data.code)url.searchParams.set('convite',data.code);
-  return title('Convidar e ganhar','Compartilhe seu link com quem ainda não tem cadastro na plataforma.')
+  return title('Convidar e ganhar','Compartilhe seu link com quem ainda não tem cadastro na plataforma.',button('Chave Pix para receber','pix-destination','secondary'))
     + `<section class="panel">
       ${data.enabled?`<strong class="product-price">${money(data.rewardCents)}</strong><p>Por novo cadastro qualificado, após aprovação do ADM.</p>
         ${data.code?`<label class="field"><span>Seu link de convite</span><input class="input" id="invite-share" value="${esc(url.href)}" readonly></label>${button('Copiar link de convite','copy-invite','secondary')}`:button('Gerar meu link','invite-link')}`
@@ -127,7 +128,17 @@ export function adminCommercePage(data,plans,promotions,invites){
       <hr><h3>Meios exibidos no Mercado Pago</h3>
       <div class="row">${check('Crédito','mpCredit',config.mpCredit)}${check('Débito','mpDebit',config.mpDebit)}${check('Pix','mpPix',config.mpPix)}</div>
       <p class="footer-note">Marque os meios habilitados na sua conta. A seleção final aparece no Mercado Pago.</p>
-      <div class="strip info">Criptomoedas · aguardando provedor.</div>
+      <hr><div class="grid two">
+        <div><h3>Repasses pelo Mercado Pago</h3>
+          ${check('Ativar Pix de convites e comissões','mpPayoutsEnabled',config.mpPayoutsEnabled,status(data.mpPayoutsConfigured))}
+          <p>Envie cada repasse pelo ADM, a partir do saldo Mercado Pago.</p>${destination('Conferir repasses','repasses','secondary small')}
+        </div>
+        <div class="commerce-provider-settings"><h3>NOWPayments</h3>
+          ${check('Aceitar criptomoedas','nowPaymentsEnabled',config.nowPaymentsEnabled,status(data.nowPaymentsConfigured))}
+          ${field('Webhook NOWPayments','nowWebhook',new URL('/api/webhooks/nowpayments',location.origin).href,'url','readonly')}
+          <p>Disponível para anúncios da plataforma e pacotes de promoção.</p>
+        </div>
+      </div>
       <button class="button" type="submit">Salvar controles</button>
     </form>
     <section class="panel gap-top"><div class="panel-head"><h2>Pacotes de promoção</h2>${button('Novo pacote','promotion-plan','secondary small')}</div>
@@ -137,7 +148,7 @@ export function adminCommercePage(data,plans,promotions,invites){
       ${promotions.length?`<div class="table-wrap"><table><thead><tr><th>Anúncio</th><th>Prazo</th><th>Situação</th><th></th></tr></thead><tbody>${promotions.map(p=>`<tr><td>${esc(p.title)}</td><td>${p.promotion.endsAt?date(p.promotion.endsAt):duration(p.promotion.days)}</td><td>${promotionLabel(p)}</td><td>${action('Gerenciar','manage-promotion',p.id)}</td></tr>`).join('')}</tbody></table></div>`:'<p>Nenhum destaque para revisar.</p>'}
     </section>
     <section class="panel gap-top"><h2>Convites e repasses</h2>
-      ${invites.length?`<div class="table-wrap"><table><thead><tr><th>Quem convidou</th><th>Convidado</th><th>Recompensa</th><th>Situação</th><th></th></tr></thead><tbody>${invites.map(invite=>`<tr><td>${esc(invite.inviterName||invite.inviterId)}</td><td>${esc(invite.inviteeName||invite.inviteeId)}</td><td>${money(invite.amountCents)}</td><td>${inviteLabels[invite.state]}</td><td>${['pending','approved'].includes(invite.state)?action('Gerenciar','manage-invite',invite.id):''}</td></tr>`).join('')}</tbody></table></div>`:'<p>Os novos cadastros indicados aparecem aqui.</p>'}
+      ${invites.length?`<div class="table-wrap"><table><thead><tr><th>Quem convidou</th><th>Convidado</th><th>Recompensa</th><th>Situação</th><th></th></tr></thead><tbody>${invites.map(invite=>`<tr><td>${esc(invite.inviterName||invite.inviterId)}</td><td>${esc(invite.inviteeName||invite.inviteeId)}</td><td>${money(invite.amountCents)}</td><td>${inviteLabels[invite.pendingPixId?'processing':invite.state]}</td><td>${['pending','approved'].includes(invite.state)||invite.lastPixId?action('Gerenciar','manage-invite',invite.id):''}</td></tr>`).join('')}</tbody></table></div>`:'<p>Os novos cadastros indicados aparecem aqui.</p>'}
     </section>`;
 }
 
@@ -160,7 +171,7 @@ export function manageInviteForm(invite){
   return `<p><strong>${money(invite.amountCents)}</strong> · ${esc(invite.inviterName||invite.inviterId)}</p>
     <form data-form="manage-invite" data-id="${esc(invite.id)}">
       ${pending?select('Ação','action',[['approve','Aprovar recompensa'],['reject','Recusar convite']],'approve'):
-        `<input type="hidden" name="action" value="paid"><p>Informe a referência da transferência que você já fez para registrar o repasse.</p>${field('Referência do repasse','reference','','text','required minlength="5" maxlength="180"')}`}
+        `<input type="hidden" name="action" value="paid"><p>Informe a referência do Pix que você já enviou pelo Mercado Pago.</p>${field('Referência do repasse','reference','','text','required minlength="5" maxlength="180"')}`}
       <button class="button full" type="submit">${pending?'Salvar decisão':'Registrar repasse'}</button>
     </form>`;
 }
