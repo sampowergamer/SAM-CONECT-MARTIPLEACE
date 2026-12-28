@@ -307,6 +307,9 @@ async function integrationsPage(){
     : health?.authenticated ? 'Autenticação verificada' : 'Credenciais salvas';
   const webhook = new URL('/api/webhooks/mercadopago', location.origin).href;
   const callback = new URL('/api/oauth/mercadopago/callback', location.origin).href;
+  const crypto = data.nowpayments;
+  const cryptoStatus = crypto.health?.authenticated ? 'Autenticação verificada'
+    : crypto.source==='panel' ? 'Credenciais salvas' : crypto.configured ? 'Configurada no servidor' : 'A configurar';
 
   return title('Integrações','Gerencie os pagamentos e a conexão com o Firebase.') + `
     <section class="panel payment-panel">
@@ -330,6 +333,21 @@ async function integrationsPage(){
       </div>
       ${health?`<p class="footer-note gap-top">Último teste: ${date(health.checkedAt)}</p>`:''}
     </section>
+    <section class="panel payment-panel gap-top" aria-labelledby="nowpayments-title">
+      <div class="panel-head">
+        <div class="connection">
+          <div class="provider-icon">${icon('coin')}</div>
+          <div><h2 id="nowpayments-title">NOWPayments</h2><small>Checkout em criptomoedas</small></div>
+        </div>
+        <span class="status ${crypto.health?.authenticated?'good':'warn'}">${cryptoStatus}</span>
+      </div>
+      ${field('Webhook NOWPayments','nowpayments-webhook',new URL('/api/webhooks/nowpayments',location.origin).href,'url','readonly')}
+      <div class="row">
+        ${button(crypto.source==='panel'?'Editar credenciais da NOWPayments':'Configurar NOWPayments','configure-nowpayments')}
+        ${crypto.configured?'<button class="button secondary" data-action="test-integration" data-id="nowpayments">Testar conexão</button>':''}
+        ${link('Ativar no checkout','comercial')}
+      </div>
+    </section>
     <div class="grid two gap-top">
       <section class="panel">
         <div class="connection">
@@ -349,6 +367,16 @@ async function integrationsPage(){
     </div>`;
 }
 function mpForm(){const c=state.data.integrations.mercadopago;dialog('Conectar Mercado Pago',`<form data-form="mercadopago" data-revision="${c.revision}"><p>As credenciais são criptografadas no servidor. Campos vazios preservam os valores salvos.</p>${select('Ambiente','environment',[['test','Testes'],['production','Produção']],c.environment)}${field(`Access Token${c.fields.accessToken?' · salvo':''}`,'accessToken','','password','autocomplete="new-password"')}${field(`Segredo da assinatura Webhook${c.fields.webhookSecret?' · salvo':''}`,'webhookSecret','','password','autocomplete="new-password"')}${field(`Client ID para OAuth de vendedores${c.fields.clientId?' · salvo':''}`,'clientId','','text','autocomplete="off"')}${field(`Client Secret para OAuth${c.fields.clientSecret?' · salvo':''}`,'clientSecret','','password','autocomplete="new-password"')}<p class="footer-note">Ao salvar credenciais, os pagamentos são pausados até um novo teste e a reativação em Configurações. Nenhuma chave é devolvida ao aplicativo.</p><div class="dialog-actions"><button class="button" type="submit">Salvar conexão</button></div></form>`);}
+function nowPaymentsForm(){
+  const connection=state.data.integrations.nowpayments;
+  const attributes='autocomplete="new-password" maxlength="1500"'+(connection.configured?'':' required');
+  dialog('Conectar NOWPayments',`<form data-form="nowpayments" data-revision="${connection.revision}">
+    <p>${connection.configured?'Campos vazios preservam as chaves cadastradas.':'Cole a API Key e o segredo IPN do painel da NOWPayments.'}</p>
+    ${field('Chave de API','apiKey','','password',attributes)}
+    ${field('Segredo IPN','ipnSecret','','password',attributes)}
+    <button type="submit" class="button full">Salvar conexão</button>
+  </form>`);
+}
 function settingsPage(){const c=state.cfg;return title('Configurações da central','As regras salvas aqui valem para os aplicativos e para o navegador.')+`<section class="panel"><form data-form="settings" data-revision="${c.revision}"><div class="settings-section"><h2>Identidade e acesso</h2><div class="form-grid">${field('Nome da plataforma','brand',c.brand,'text','required maxlength="70"')}${field('Taxa da plataforma (%)','fee',decimal(c.platformFeeBp),'text','required inputmode="decimal"')}</div>${check('Modo de manutenção','maintenance',c.maintenance,'Pausa operações dos usuários. A administração mantém acesso.')}${check('Habilitar catálogo e vendas','marketplaceEnabled',c.marketplaceEnabled)}${check('Habilitar indicações de afiliados','affiliatesEnabled',c.affiliatesEnabled)}${check('Habilitar pagamentos Mercado Pago','paymentsEnabled',c.paymentsEnabled,'Exige credenciais testadas e PAYMENTS_ENABLED=true na Netlify.')}${check('Exibir projetos de aportes','projectsEnabled',c.projectsEnabled,'Exibe projetos publicados e permite registrar interesse. Sem cobrança nem rendimento automático nesta versão.')}</div><div class="settings-section"><h2>Categorias do catálogo</h2>${area('Uma categoria por linha','categories',c.categories.join('\n'),'required maxlength="2500"')}</div><div class="settings-section"><h2>Termos e privacidade</h2><p>Publique os textos específicos da sua operação. Ao alterar os textos, altere também a versão para solicitar um novo aceite.</p>${field('Versão dos termos','termsVersion',c.termsVersion,'text','required maxlength="80"')}${area('Termos de uso publicados','termsText',c.termsText,'maxlength="30000"')}${area('Política de privacidade publicada','privacyText',c.privacyText,'maxlength="30000"')}</div><div class="row"><span class="tag">Revisão carregada: ${c.revision}</span><button class="button right" type="submit">Salvar configurações</button></div></form></section>`;}
 async function usersPage(){const rows=await collection('/admin/users');state.data.users=rows;return title('Pessoas da sua rede','Gerencie acesso de usuários e administradores.')+`<section class="panel"><div class="table-wrap"><table><thead><tr><th>Pessoa</th><th>Perfil</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${rows.map(u=>`<tr><td><strong>${esc(u.fullName||'Cadastro incompleto')}</strong><small>${esc(u.email)}</small></td><td>${u.role==='admin'?'Administrador':u.seller&&u.affiliate?'Vendedor e afiliado':u.seller?'Vendedor':u.affiliate?'Afiliado':'Usuário'}</td><td>${badge(u.status)}</td><td>${u.uid===state.user.uid?'<small>Sua conta</small>':`<button class="button secondary small" data-action="manage-user" data-id="${esc(u.uid)}">Gerenciar</button>${u.seller?` <button class="button secondary small" data-action="link-stripe-seller" data-id="${esc(u.uid)}">Vincular Stripe</button>`:''}`}</td></tr>`).join('')}</tbody></table></div></section>`;}
 function commissionsTable(rows,payout){return rows.length?`<div class="table-wrap"><table><thead><tr><th>Venda</th><th>Apurado</th><th>Repassado</th><th>Diferença</th>${payout?'<th>Ação</th>':''}</tr></thead><tbody>${rows.map(c=>`<tr><td><strong>${esc(c.productTitle)}</strong><small>${esc(c.orderId.slice(-10))}</small></td><td>${money(c.earnedCents)}</td><td>${money(c.paidCents)}${c.pendingPixId?'<small>Pix em processamento</small>':''}</td><td>${money(c.earnedCents-c.paidCents)}</td>${payout?`<td><button class="button secondary small" data-action="payout" data-id="${esc(c.id)}" ${c.earnedCents<=c.paidCents&&!c.lastPixId?'disabled':''}>${c.lastPixId?'Conferir Pix':'Repassar'}</button></td>`:''}</tr>`).join('')}</tbody></table></div>`:empty('Nenhuma comissão apurada','As comissões entram aqui após a confirmação de uma venda indicada.','','wallet');}
@@ -541,6 +569,7 @@ document.addEventListener('click',async event=>{
       form.elements.photo.dispatchEvent(new Event('change',{bubbles:true}));
     }
     else if(a==='configure-mp')mpForm();
+    else if(a==='configure-nowpayments')nowPaymentsForm();
     else if(a==='test-integration'){el.disabled=true;const r=await api('/admin/integrations/'+id+'/test',{method:'POST',body:{}});dialog('Resultado da conexão',`<div class="row"><span class="status ${r.authenticated?'good':'bad'}">${r.authenticated?'Autenticação verificada':'Falha na conexão'}</span></div><div class="gap-top">${r.checks.map(c=>`<p>${icon(c.ok?'check':'info')} ${esc(c.name)} · ${c.ok?'verificado':'pendente'}</p>`).join('')}</div><div class="strip info">${esc(r.scope)}</div><p>Conferido em ${date(r.checkedAt)}.</p>`);}
     else if(a==='adapter-help')dialog('Adicionar uma nova integração','<p>Cada serviço possui autenticação, formato de dados, eventos e operações diferentes. É necessário implementar seu conector no servidor e testar cada capacidade.</p><p>Para um novo banco, o processo inclui cópia dos dados, comparação, migração de identidade e plano de retorno. Colar uma chave não transfere os registros.</p><p>O projeto inclui <code>docs/CONECTORES.md</code> com os contratos e os pontos de extensão.</p>');
     else if(a==='manage-user'){const u=state.data.users.find(u=>u.uid===id);dialog('Gerenciar usuário',`<p><strong>${esc(u.fullName)}</strong><br>${esc(u.email)}</p><p>Documento: ${esc(u.documentNumber||'Não informado')}<br>Telefone: ${esc(u.phone||'Não informado')}<br>Endereço: ${esc(u.address||'Não informado')}</p><form data-form="user" data-id="${esc(id)}">${select('Acesso','status',[['active','Ativo'],['suspended','Desativado']],u.status)}${select('Permissão','role',[['user','Usuário'],['admin','Administrador operacional']],u.role)}<button type="submit" class="button full">Salvar acesso</button></form>`);}
@@ -592,6 +621,15 @@ document.addEventListener('submit',async event=>{
     if(type==='profile'){await api('/profile',{method:'PUT',body:{fullName:val(f,'fullName'),documentNumber:val(f,'documentNumber'),phone:val(f,'phone'),address:val(f,'address'),seller:checked(f,'seller'),affiliate:checked(f,'affiliate'),acceptTerms:checked(f,'acceptTerms'),termsVersion:f.dataset.termsVersion}});await loadMe();}
     else if(type==='settings'){await api('/admin/settings',{method:'PUT',body:{brand:val(f,'brand'),platformFeeBp:cents(val(f,'fee')),categories:val(f,'categories').split('\n').map(x=>x.trim()).filter(Boolean),termsVersion:val(f,'termsVersion'),termsText:val(f,'termsText'),privacyText:val(f,'privacyText'),maintenance:checked(f,'maintenance'),marketplaceEnabled:checked(f,'marketplaceEnabled'),affiliatesEnabled:checked(f,'affiliatesEnabled'),projectsEnabled:checked(f,'projectsEnabled'),paymentsEnabled:checked(f,'paymentsEnabled'),expectedRevision:Number(f.dataset.revision)}});await loadMe();}
     else if(type==='mercadopago'){await api('/admin/integrations/mercadopago',{method:'PUT',body:{accessToken:val(f,'accessToken'),webhookSecret:val(f,'webhookSecret'),clientId:val(f,'clientId'),clientSecret:val(f,'clientSecret'),environment:val(f,'environment'),expectedRevision:Number(f.dataset.revision)}});await loadMe();}
+    else if(type==='nowpayments'){
+      const result=await api('/admin/integrations/nowpayments',{method:'PUT',body:{
+        apiKey:val(f,'apiKey'),ipnSecret:val(f,'ipnSecret'),expectedRevision:Number(f.dataset.revision),
+      }});
+      modal.close();
+      await route();
+      toast(result.paused?'Credenciais salvas. Reative as criptomoedas em Promoções e pagamentos.':'Credenciais da NOWPayments salvas.');
+      return;
+    }
     else if(type==='commerce-settings'){
       const flags=['promotionsEnabled','invitesEnabled','stripeCard','stripePix','mpCredit','mpDebit','mpPix','mpPayoutsEnabled','nowPaymentsEnabled'];
       const controls=Object.fromEntries(flags.map(flag=>[flag,checked(f,flag)]));
@@ -748,7 +786,7 @@ async function boot(){
     if(sharedProduct&&['','#explorar'].includes(location.hash)&&/^[\w-]{1,128}$/.test(sharedProduct)){
       history.replaceState(history.state,'',`#${productRoute(sharedProduct)}`);
     }
-    const result=await api('/bootstrap',{anonymous:true});state.configured=result.configured;state.cfg=result.settings;state.commerce=result.commerce||{};state.version=result.version||'0.1.6';
+    const result=await api('/bootstrap',{anonymous:true});state.configured=result.configured;state.cfg=result.settings;state.commerce=result.commerce||{};state.version=result.version||'0.1.7';
     if(state.configured){state.auth=getAuth(initializeApp(result.firebase));state.auth.languageCode='pt-BR';onAuthStateChanged(state.auth,async user=>{
       try{if(user){await loadMe();if(state.user.isAdmin&&!sessionStorage.getItem('sam.mode'))state.mode='admin';modal.close();if(state.signingUp&&!state.user.completed)location.hash='perfil';else if(admin()&&(adminApp()||(!location.hash||location.hash==='#explorar')))location.hash='central';state.signingUp=false;await route();await poll();const returned=state.pendingNativeOrder||new URLSearchParams(location.search).get('order');if(returned&&!state.openedReturnOrder){state.openedReturnOrder=true;state.pendingNativeOrder='';await orderDialog(returned);}if(isNative())window.SamNative.webReady();}
         else{state.user=null;state.mode='user';state.notifications=[];state.notificationInitialized=false;await route();if(isNative())window.SamNative.webReady();}}

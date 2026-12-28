@@ -1,19 +1,20 @@
-import {AppError,assert,now,id,hash,key,text,integer,image,https,defaults,settingsInput,profileInput,productInput,splitMoney,requireOwner,requireAdmin,operate,ready,seal,unseal,validWebhook,paymentTransition,providerRegistry,challenge} from './domain.mjs';
+import {AppError,assert,now,id,hash,key,text,integer,image,https,defaults,settingsInput,profileInput,productInput,splitMoney,requireOwner,requireAdmin,operate,ready,seal,unseal,validWebhook,paymentTransition,providerRegistry,challenge,readProviderEvent} from './domain.mjs';
 import {MercadoPago} from './mercadopago.mjs';
 import {FirebaseImages} from './images.mjs';
 import {StripeGateway} from './stripe.mjs';
 import {Commerce} from './commerce.mjs';
-import {NowPayments} from './nowpayments.mjs';
+import {NowPayments,nowPaymentsEvent} from './nowpayments.mjs';
+import {NowPaymentsSettings,environmentCredential} from './nowpayments-settings.mjs';
 import {MercadoPagoPayouts} from './mercadopago-payouts.mjs';
 import {PixTransfers} from './pix-transfers.mjs';
 
 export class Service {
-  constructor(store,auth,env,provider,images,stripe,{nowPayments,mpPayouts}={}){
+  constructor(store,auth,env,provider,images,stripe,{nowPayments,makeNowPaymentsGateway,mpPayouts}={}){
     this.store=store;this.auth=auth;this.env=env;
     this.mp=provider||new MercadoPago(store,env);
     this.images=images||new FirebaseImages(store,env);
     this.stripe=stripe||new StripeGateway(env);
-    this.nowPayments=nowPayments||new NowPayments(env);
+    this.nowSettings=new NowPaymentsSettings(this,nowPayments||new NowPayments(env),makeNowPaymentsGateway);
     this.mpPayouts=mpPayouts||new MercadoPagoPayouts(env);
     this.commerce=new Commerce(this);
     this.pix=new PixTransfers(this,this.mpPayouts);
@@ -69,10 +70,12 @@ export class Service {
     this.owner(user);const doc=await this.store.get('privateIntegrations','mercadopago');
     const c=doc?unseal(doc.encrypted,this.env.TOKEN_ENCRYPTION_KEY):{};
     const health=await this.store.get('integrationHealth','mercadopago');
-    return {providers:providerRegistry,mercadopago:{revision:doc?.revision||0,configured:!!doc,environment:c.environment||'test',fields:{accessToken:!!c.accessToken,clientId:!!c.clientId,clientSecret:!!c.clientSecret,webhookSecret:!!c.webhookSecret},health},firebase:{projectId:this.env.FIREBASE_PROJECT_ID,health:await this.store.get('integrationHealth','firebase')}};
+    const [nowpayments,firebaseHealth]=await Promise.all([this.nowSettings.status(),this.store.get('integrationHealth','firebase')]);
+    return {providers:providerRegistry,mercadopago:{revision:doc?.revision||0,configured:!!doc,environment:c.environment||'test',fields:{accessToken:!!c.accessToken,clientId:!!c.clientId,clientSecret:!!c.clientSecret,webhookSecret:!!c.webhookSecret},health},nowpayments,firebase:{projectId:this.env.FIREBASE_PROJECT_ID,health:firebaseHealth}};
   }
   async testIntegration(user,provider){
     this.owner(user);await this.limit(user.uid,'connection-test',6);let result;
+    if(provider==='nowpayments')return this.nowSettings.test();
     if(provider==='firebase'){
       const probe=id();await this.store.set('connectionProbes',probe,{createdAt:now()});const read=await this.store.get('connectionProbes',probe);await this.store.remove('connectionProbes',probe);
       result={authenticated:true,checkedAt:now(),checks:[{name:'Sessão administrativa validada',ok:true},{name:'Leitura e gravação no Firestore',ok:!!read}],scope:'Não testa entregas de e-mail, push, cotas nem disponibilidade futura.'};
@@ -110,7 +113,7 @@ export class Service {
   }
   checkoutAllowed(method,settings,config){
     if(method==='mercadopago')assert(settings.paymentsEnabled&&this.env.PAYMENTS_ENABLED==='true',409,'PAYMENTS_DISABLED','Os pagamentos pelo Mercado Pago estão desativados.');
-    else if(method==='nowpayments')assert(config.nowPaymentsEnabled&&this.nowPayments.configured(),409,'PAYMENT_METHOD','O pagamento em criptomoedas está desativado.');
+    else if(method==='nowpayments')assert(config.nowPaymentsEnabled,409,'PAYMENT_METHOD','O pagamento em criptomoedas está desativado.');
     else assert((method==='stripe-card'&&config.stripeCard||method==='stripe-pix'&&config.stripePix)&&this.stripe.configured(method),409,'PAYMENT_METHOD','Este meio de pagamento está desativado.');
   }
   async prepareCheckout(method,{sellerId='',platform=false}={}){
@@ -122,7 +125,9 @@ export class Service {
     }
     if(method==='nowpayments'){
       assert(platform,409,'NOW_SELLER','Este vendedor recebe pelo Mercado Pago.');
-      return {provider:'nowpayments',collectorId:'nowpayments-platform',liveMode:true,useSplit:false};
+      const connection=await this.nowSettings.current();
+      assert(connection.configured,409,'NOW_SETUP','Cadastre as credenciais da NOWPayments em Integrações.');
+      return {provider:'nowpayments',collectorId:'nowpayments-platform',liveMode:true,useSplit:false,nowCredentialId:connection.credentialId};
     }
     assert(['stripe-card','stripe-pix'].includes(method),400,'PAYMENT_METHOD','Meio de pagamento inválido.');
     assert(this.stripe.live()||this.env.STRIPE_ALLOW_TEST_CHECKOUT==='true',409,'STRIPE_ENVIRONMENT','Use as credenciais de produção da Stripe para receber pagamentos.');
@@ -139,7 +144,7 @@ export class Service {
     try{
       let checkout;
       if(gateway.provider==='stripe')checkout=await this.stripe.checkout(order,gateway.configuration,returnToken);
-      else if(gateway.provider==='nowpayments')checkout=await this.nowPayments.checkout(order,returnToken);
+      else if(gateway.provider==='nowpayments')checkout=await (await this.nowSettings.gateway(order.nowCredentialId)).checkout(order,returnToken);
       else checkout=await this.mp.checkout(order,gateway.accessToken,returnToken);
       await this.store.transaction(async tx=>{const current=await tx.get('orders',order.id);tx.set('orders',order.id,{...current,...checkout,paymentStatus:current.paymentStatus==='awaiting_checkout'?'pending':current.paymentStatus,updatedAt:now()});});
       return {id:order.id,...checkout};
@@ -186,6 +191,7 @@ export class Service {
       if(body.expectedTotalCents!==undefined)assert(body.expectedTotalCents===p.priceCents,409,'PRICE_CHANGED','O preço mudou. Abra o checkout novamente.');
       if(p.saleMode==='online'){
         this.checkoutAllowed(method,settings,await this.commerce.settings(tx));
+        if(gateway.nowCredentialId)await this.nowSettings.assertCurrent(gateway.nowCredentialId,tx);
         assert(platform===(!!seller.email&&seller.email.toLowerCase()===this.env.ADMIN_EMAIL?.toLowerCase()),409,'COLLECTOR_CHANGED','O recebedor mudou. Abra o checkout novamente.');
         if(gateway.provider==='stripe'&&gateway.useSplit){
           const current=await tx.get('privateStripeSellers',p.sellerId);
@@ -195,6 +201,7 @@ export class Service {
       let affiliateId='';if(body.affiliateId&&settings.affiliatesEnabled&&p.affiliateBp>0){key(body.affiliateId);const aff=await tx.get('profiles',body.affiliateId);assert(aff?.affiliate&&aff.status==='active'&&aff.completed,400,'AFFILIATE_INVALID','Indicação indisponível.');assert(![user.uid,p.sellerId].includes(body.affiliateId),400,'SELF_REFERRAL','A indicação deve ser de outra pessoa.');affiliateId=body.affiliateId;}
       const amounts=splitMoney(p.priceCents,settings.platformFeeBp,affiliateId?p.affiliateBp:0);
       const order={id:orderId,productId:p.id,productTitle:p.title,sellerId:p.sellerId,buyerId:user.uid,affiliateId,members:[...new Set([user.uid,p.sellerId,affiliateId].filter(Boolean))],totalCents:p.priceCents,...amounts,feeBp:settings.platformFeeBp,affiliateBp:affiliateId?p.affiliateBp:0,paymentStatus:p.saleMode==='manual'?'manual_review':'awaiting_checkout',saleMode:p.saleMode,fulfillment:'new',inventoryState:'reserved',configRevision:settings.revision,client:['android','android-adm'].includes(body.client)?body.client:'web',returnTokenHash:hash(returnToken),liveMode:gateway?.liveMode||false,collectorId:gateway?.collectorId||'',useSplit:gateway?.useSplit||false,...(gateway?{paymentProvider:gateway.provider,paymentMethod:method}:{}),createdAt:now(),updatedAt:now(),commissionCents:0,recognizedFeeCents:0};
+      if(gateway?.nowCredentialId)order.nowCredentialId=gateway.nowCredentialId;
       tx.set('orders',orderId,order);tx.set('orderKeys',idemId,{orderId});tx.set('products',p.id,{...p,stock:p.stock-1});
       this.notice(tx,`new_${orderId}`,p.saleMode==='manual'?'Negociação precisa de atendimento':'Pedido criado',p.title,['admin',user.uid,p.sellerId],orderId);this.audit(tx,user,'order.created',orderId);return {id:orderId,newOrder:order};
     });
@@ -232,7 +239,7 @@ export class Service {
       return next;
     });
   }
-  safeOrder(order){const {returnTokenHash,...safe}=order;return safe;}
+  safeOrder(order){const {returnTokenHash,nowCredentialId,...safe}=order;return safe;}
   async orderToken(order){
     if(order.kind==='promotion'){
       const central=await this.mp.credentials(),account=await this.mp.account(central.accessToken);
@@ -249,7 +256,8 @@ export class Service {
       return payment?this.settle(o.id,payment,'stripe'):o;
     }
     if(o.paymentProvider==='nowpayments'){
-      const payment=await this.nowPayments.payment(o);
+      const gateway=await this.nowSettings.gateway(o.nowCredentialId);
+      const payment=await gateway.payment(o);
       return payment?this.settle(o.id,payment,'nowpayments'):o;
     }
     const token=await this.orderToken(o),payments=await this.mp.findPayments(o,token);let result=o;for(const p of payments)result=await this.settle(o.id,p);return result;
@@ -264,11 +272,23 @@ export class Service {
     return {received:true};
   }
   async nowPaymentsWebhook(request){
-    const event=await this.nowPayments.webhook(request);
-    if(!event)return {received:true,ignored:true};
-    const order=await this.store.get('orders',key(event.orderId));
-    if(order?.paymentProvider!=='nowpayments')return {received:true,ignored:true};
-    const payment=await this.nowPayments.payment(order,event.id,event.invoiceId);
+    const body=await readProviderEvent(request),event=nowPaymentsEvent(body);
+    const order=event?await this.store.get('orders',key(event.orderId)):null;
+    const known=order?.paymentProvider==='nowpayments';
+    const credentialId=known?order.nowCredentialId||environmentCredential:(await this.nowSettings.current()).credentialId;
+    const gateway=await this.nowSettings.gateway(credentialId);
+    const signature=request.headers.get('x-nowpayments-sig')||'';
+    let valid=gateway.verifyWebhookSignature(body,signature);
+    if(!valid&&known){
+      const current=await this.nowSettings.current();
+      if(current.configured&&current.credentialId!==credentialId){
+        const currentGateway=await this.nowSettings.gateway(current.credentialId);
+        valid=currentGateway.verifyWebhookSignature(body,signature);
+      }
+    }
+    assert(valid,401,'WEBHOOK_SIGNATURE','Assinatura inválida.');
+    if(!known)return {received:true,ignored:true};
+    const payment=await gateway.payment(order,event.id,event.invoiceId);
     await this.settle(order.id,payment,'nowpayments');
     return {received:true};
   }
@@ -410,7 +430,7 @@ export class Service {
     if(path==='/admin/commerce'&&method==='GET'){
       this.owner(user);
       return {config:await this.commerce.settings(),stripe:{card:this.stripe.configured('stripe-card'),pix:this.stripe.configured('stripe-pix'),live:this.stripe.live()},
-        mpPayoutsConfigured:this.mpPayouts.configured(),nowPaymentsConfigured:this.nowPayments.configured(),
+        mpPayoutsConfigured:this.mpPayouts.configured(),nowPaymentsConfigured:(await this.nowSettings.current()).configured,
       };
     }
     if(path==='/admin/commerce'&&method==='PUT')return this.commerce.saveSettings(user,body);
@@ -435,6 +455,7 @@ export class Service {
     if(path==='/admin/settings'&&method==='PUT')return this.saveSettings(user,body);
     if(path==='/admin/integrations'&&method==='GET')return this.integrations(user);
     if(path==='/admin/integrations/mercadopago'&&method==='PUT')return this.saveIntegration(user,body);
+    if(path==='/admin/integrations/nowpayments'&&method==='PUT')return this.nowSettings.save(user,body);
     if((m=path.match(/^\/admin\/integrations\/([\w-]+)\/test$/))&&method==='POST')return this.testIntegration(user,m[1]);
     if(path==='/admin/database'&&method==='PUT'){this.owner(user);throw new AppError(409,'MIGRATION_REQUIRED','A troca de banco exige adaptador, cópia, validação e plano de retorno. O banco atual foi preservado.');}
     const lists={'/admin/users':'profiles','/admin/products':'products','/admin/orders':'orders','/admin/news':'news','/admin/projects':'projects','/admin/project-requests':'projectRequests','/admin/commissions':'commissions','/admin/audit':'audit'};

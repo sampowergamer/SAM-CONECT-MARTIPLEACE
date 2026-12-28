@@ -1,5 +1,5 @@
 import {NowPaymentsSDK} from '@nowpaymentsio/nowpayments-sdk-nodejs';
-import {AppError,assert,readProviderEvent} from './domain.mjs';
+import {AppError,assert} from './domain.mjs';
 
 const paymentId=value=>/^\d{1,22}$/.test(String(value??''))?String(value):'';
 const rawStates=new Map([
@@ -7,11 +7,18 @@ const rawStates=new Map([
   ['partially_paid','pending'],['finished','approved'],['failed','rejected'],['expired','cancelled'],['refunded','refunded'],
 ]);
 
+export function nowPaymentsEvent(body){
+  if(!body.order_id||!body.payment_id)return null;
+  const id=paymentId(body.payment_id);
+  assert(id,400,'PAYMENT_REFERENCE','Identificador de pagamento inválido.');
+  return {orderId:body.order_id,id,invoiceId:paymentId(body.invoice_id)};
+}
+
 export class NowPayments {
   constructor(env,client){this.env=env;this.client=client;}
   configured(){return Boolean(this.env.NOWPAYMENTS_API_KEY?.trim()&&this.env.NOWPAYMENTS_IPN_SECRET?.trim());}
   api(){
-    assert(this.configured(),409,'NOW_SETUP','Configure a chave de API e o segredo de notificação da NOWPayments.');
+    assert(this.configured(),409,'NOW_SETUP','Cadastre a chave de API e o segredo IPN da NOWPayments em Integrações.');
     this.client??=new NowPaymentsSDK({
       apiKey:this.env.NOWPAYMENTS_API_KEY,
       ipnSecret:this.env.NOWPAYMENTS_IPN_SECRET,
@@ -55,14 +62,7 @@ export class NowPayments {
       502,'NOW_INVOICE','A fatura não corresponde ao valor do pedido.');
     return {checkoutUrl:url.href,nowInvoiceId:invoiceId};
   }
-  async webhook(request){
-    const body=await readProviderEvent(request);
-    assert(this.api().verifyWebhookSignature(body,request.headers.get('x-nowpayments-sig')||''),401,'WEBHOOK_SIGNATURE','Assinatura inválida.');
-    if(!body.order_id||!body.payment_id)return null;
-    const id=paymentId(body.payment_id);
-    assert(id,400,'PAYMENT_REFERENCE','Identificador de pagamento inválido.');
-    return {orderId:body.order_id,id,invoiceId:paymentId(body.invoice_id)};
-  }
+  verifyWebhookSignature(body,signature){return this.api().verifyWebhookSignature(body,signature);}
   async payment(order,id=order.paymentId,notifiedInvoice=''){
     if(!id)return null;
     assert(paymentId(id)&&order.nowInvoiceId,409,'PAYMENT_REFERENCE','Fatura do pedido indisponível.');

@@ -134,9 +134,10 @@ export function adminCommercePage(data,plans,promotions,invites){
           <p>Envie cada repasse pelo ADM, a partir do saldo Mercado Pago.</p>${destination('Conferir repasses','repasses','secondary small')}
         </div>
         <div class="commerce-provider-settings"><h3>NOWPayments</h3>
-          ${check('Aceitar criptomoedas','nowPaymentsEnabled',config.nowPaymentsEnabled,status(data.nowPaymentsConfigured))}
+          ${check('Aceitar criptomoedas','nowPaymentsEnabled',config.nowPaymentsEnabled,data.nowPaymentsConfigured?'Credenciais cadastradas':'Cadastre as chaves em Integrações')}
           ${field('Webhook NOWPayments','nowWebhook',new URL('/api/webhooks/nowpayments',location.origin).href,'url','readonly')}
           <p>Disponível para anúncios da plataforma e pacotes de promoção.</p>
+          ${destination('Configurar NOWPayments','integracoes','secondary small')}
         </div>
       </div>
       <button class="button" type="submit">Salvar controles</button>

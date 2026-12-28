@@ -18,13 +18,19 @@ export class Commerce {
     if(body.mpPayoutsEnabled!==undefined)next.mpPayoutsEnabled=boolean(body.mpPayoutsEnabled);
     if(body.nowPaymentsEnabled!==undefined)next.nowPaymentsEnabled=boolean(body.nowPaymentsEnabled);
     if(next.mpPayoutsEnabled)assert(this.service.mpPayouts.configured(),409,'MP_PAYOUT_SETUP','Configure o Access Token Payouts e a chave Ed25519 na Netlify.');
-    if(next.nowPaymentsEnabled&&!(await this.settings()).nowPaymentsEnabled)await this.service.nowPayments.check();
+    let activeNowCredential='';
+    if(next.nowPaymentsEnabled&&!(await this.settings()).nowPaymentsEnabled){
+      const connection=await this.service.nowSettings.current();
+      await (await this.service.nowSettings.gateway(connection.credentialId)).check();
+      activeNowCredential=connection.credentialId;
+    }
     if(next.stripeCard||next.stripePix)assert(this.service.stripe.live()||this.service.env.STRIPE_ALLOW_TEST_CHECKOUT==='true',409,'STRIPE_ENVIRONMENT','Configure as credenciais de produção da Stripe para habilitar este meio.');
     if(next.stripeCard)await this.service.stripe.methodConfiguration('stripe-card');
     if(next.stripePix)await this.service.stripe.methodConfiguration('stripe-pix');
     return this.store.transaction(async tx=>{
       const previous=await this.settings(tx);
       assert(previous.revision===body.expectedRevision,409,'CONFIG_CHANGED','As configurações mudaram. Atualize e tente novamente.');
+      if(activeNowCredential)await this.service.nowSettings.assertCurrent(activeNowCredential,tx);
       const updated={mpPayoutsEnabled:previous.mpPayoutsEnabled,nowPaymentsEnabled:previous.nowPaymentsEnabled,...next,revision:previous.revision+1,updatedAt:now()};
       tx.set('settings','commerce',updated);
       this.service.audit(tx,user,'commerce.updated','commerce',{revision:updated.revision});
@@ -38,7 +44,7 @@ export class Commerce {
       const methods=[config.mpCredit?'credit':'',config.mpDebit?'debit':'',config.mpPix?'pix':''].filter(Boolean);
       options.push({id:'mercadopago',provider:'Mercado Pago',methods});
     }
-    const crypto=platform&&config.nowPaymentsEnabled&&this.service.nowPayments.configured()
+    const crypto=platform&&config.nowPaymentsEnabled&&(await this.service.nowSettings.current()).configured
       ? [{id:'nowpayments',provider:'NOWPayments',methods:['crypto']}]:[];
     if(!this.service.stripe.live()&&this.service.env.STRIPE_ALLOW_TEST_CHECKOUT!=='true')return [...options,...crypto];
     if(!platform&&!await this.store.get('privateStripeSellers',sellerId))return options;
@@ -102,12 +108,14 @@ export class Commerce {
       assert(buyer?.seller||user.isAdmin,403,'SELLER_REQUIRED','Ative seu perfil de vendedor.');
       assert(plan.revision===body.planRevision&&plan.priceCents===body.expectedTotalCents,409,'PRICE_CHANGED','O pacote mudou. Abra o checkout novamente.');
       this.service.checkoutAllowed(provider,currentSettings,config);
+      if(gateway.nowCredentialId)await this.service.nowSettings.assertCurrent(gateway.nowCredentialId,tx);
       const newOrder={
         id:orderId,kind:'promotion',promotionBuyerId:user.uid,plan:{id:planId,title:plan.title,slots:plan.slots,days:plan.days},creditsUsed:0,
         productId:'promotion_'+planId,productTitle:'Promoção · '+plan.title,sellerId:user.uid,buyerId:user.uid,affiliateId:'',members:[user.uid],
         totalCents:plan.priceCents,platformCents:plan.priceCents,affiliateCents:0,sellerCents:0,saleMode:'online',inventoryState:'none',
         paymentStatus:'awaiting_checkout',fulfillment:'new',client:clientName(body.client),returnTokenHash:hash(returnToken),
         paymentProvider:gateway.provider,paymentMethod:provider,collectorId:gateway.collectorId,liveMode:gateway.liveMode,useSplit:false,
+        ...(gateway.nowCredentialId?{nowCredentialId:gateway.nowCredentialId}:{}),
         createdAt:now(),updatedAt:now(),commissionCents:0,recognizedFeeCents:0,
       };
       tx.set('orders',orderId,newOrder);

@@ -1,4 +1,4 @@
-# SAM CONECTA · versão web 0.1.6
+# SAM CONECTA · versão web 0.1.7
 
 Marketplace em português com vendedores, afiliados, painel web principal e dois aplicativos Android conectados ao mesmo servidor. Nome inicial editável pelo proprietário.
 
@@ -9,6 +9,8 @@ Comece por [GUIA-DE-IMPLANTACAO.md](docs/GUIA-DE-IMPLANTACAO.md). As decisões d
 A versão 0.1.5 acrescenta o checkout do SAM, Stripe opcional, links em anúncios, pacotes de destaque e recompensas por convites. Os controles ficam em **ADM → Promoções e pagamentos**. [Guia de comércio e pagamentos](docs/COMERCIO-0.1.5.md)
 
 A versão 0.1.6 acrescenta repasses Pix de comissões e convites via Mercado Pago Payouts e checkout em criptomoedas pela NOWPayments. [Guia de repasses e cripto](docs/REPASSES-E-CRIPTO-0.1.6.md)
+
+A versão 0.1.7 permite cadastrar a chave de API e o segredo IPN da NOWPayments em **ADM → Integrações**.
 
 ## Incluído
 
