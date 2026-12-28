@@ -19,7 +19,7 @@ export function createHandler({env=process.env,service:provided}={}){
         assert(request.headers.get('content-type')?.startsWith('application/json'),415,'JSON_REQUIRED','Envie o conteúdo em JSON.');
       }
       let body={};if(!['GET','HEAD'].includes(request.method)&&!path.startsWith('/webhooks/')){
-        const raw=await request.text();assert(Buffer.byteLength(raw)<=600000,413,'BODY_TOO_LARGE','Conteúdo muito grande.');try{body=JSON.parse(raw||'{}');}catch{throw new AppError(400,'INVALID_JSON','JSON inválido.');}assert(body&&typeof body==='object'&&!Array.isArray(body),400,'INVALID_JSON','Envie um objeto JSON.');
+        const raw=await request.text();assert(Buffer.byteLength(raw)<=(/^\/products(?:\/[\w-]+)?$/.test(path)?3500000:600000),413,'BODY_TOO_LARGE','Conteúdo muito grande.');try{body=JSON.parse(raw||'{}');}catch{throw new AppError(400,'INVALID_JSON','JSON inválido.');}assert(body&&typeof body==='object'&&!Array.isArray(body),400,'INVALID_JSON','Envie um objeto JSON.');
       }
       const services=provided?null:firebaseServices(env),service=provided||new Service(new FirestoreStore(services.db),services.auth,env);
       const result=await service.route(request,path,body,url);

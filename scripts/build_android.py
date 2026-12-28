@@ -18,7 +18,7 @@ def main():
         manifest=(ROOT/'android'/'AndroidManifest.xml').read_text().replace('package="br.com.samconecta.app"','package="'+package+'"').replace('${appScheme}',scheme);(build/'AndroidManifest.xml').write_text(manifest)
         (build/'gen'/'BuildConfig.java').write_text('package br.com.samconecta.app; public final class BuildConfig { public static final boolean IS_ADMIN = '+str(admin).lower()+'; }')
         run([bt/('aapt2'+ext),'compile','--dir',build/'res','-o',build/'res.zip'],env)
-        run([bt/('aapt2'+ext),'link','-o',build/'resources.apk','-I',jar,'--manifest',build/'AndroidManifest.xml','--java',build/'gen','--custom-package','br.com.samconecta.app','--min-sdk-version','23','--target-sdk-version','35','--version-code','1','--version-name','0.1.0',build/'res.zip'],env)
+        run([bt/('aapt2'+ext),'link','-o',build/'resources.apk','-I',jar,'--manifest',build/'AndroidManifest.xml','--java',build/'gen','--custom-package','br.com.samconecta.app','--min-sdk-version','23','--target-sdk-version','35','--version-code','4','--version-name','0.1.3',build/'res.zip'],env)
         sources=list((ROOT/'android'/'src').rglob('*.java'))+list((build/'gen').rglob('*.java'))
         run([java/('javac'+ext),'-encoding','UTF-8','--release','8','-classpath',jar,'-d',build/'classes',*sources],env)
         with zipfile.ZipFile(build/'classes.jar','w',zipfile.ZIP_DEFLATED) as z:
@@ -28,7 +28,7 @@ def main():
         with zipfile.ZipFile(build/'unsigned.apk','a',zipfile.ZIP_DEFLATED) as z:
             for f in (build/'dex').glob('*.dex'):z.write(f,f.name)
         run([bt/('zipalign'+ext),'-f','4',build/'unsigned.apk',build/'aligned.apk'],env)
-        apk=out/f'SAM-CONECTA-{channel}-0.1.0.apk'
+        apk=out/f'SAM-CONECTA-{channel}-0.1.3.apk'
         run([java/('java'+ext),'-jar',bt/'lib'/'apksigner.jar','sign','--ks',args.keystore,'--ks-key-alias',args.alias,'--ks-pass','env:ANDROID_STORE_PASSWORD','--key-pass','env:ANDROID_KEY_PASSWORD','--out',apk,build/'aligned.apk'],env)
         run([java/('java'+ext),'-jar',bt/'lib'/'apksigner.jar','verify','--verbose',apk],env)
         run([bt/('zipalign'+ext),'-c','4',apk],env)

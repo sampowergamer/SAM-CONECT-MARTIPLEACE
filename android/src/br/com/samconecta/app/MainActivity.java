@@ -7,44 +7,71 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.*;
-import android.provider.Settings;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
 import java.security.*;
-import java.util.Locale;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
   private WebView web;
+  private LinearLayout navigation;
+  private boolean navigationAdmin;
+  private String navigationRoute;
   private LinearLayout root;
   private android.content.SharedPreferences prefs;
-  private String origin="",pendingCode="",pendingOrder="";
+  private static final String CENTRAL_ORIGIN = "https://samconectmk.netlify.app";
+  private String pendingCode="",pendingOrder="";
   private boolean ready=false;
   private ValueCallback<Uri[]> fileCallback;
   private final String scheme=BuildConfig.IS_ADMIN?"samconecta-adm":"samconecta";
   private int dp(int n){return (int)(n*getResources().getDisplayMetrics().density);}
 
-  @Override public void onCreate(Bundle state){super.onCreate(state);prefs=getSharedPreferences("sam_central",MODE_PRIVATE);origin=prefs.getString("origin","");consumeIntent(getIntent());if(origin.isEmpty())setup();else launch();}
-  private TextView label(String text,int size,int color){TextView t=new TextView(this);t.setText(text);t.setTextSize(size);t.setTextColor(color);return t;}
-  private Button button(String text){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(217,62,54)));return b;}
-  private String validOrigin(String value){
-    try{Uri u=Uri.parse(value.trim());String host=u.getHost();if(!"https".equals(u.getScheme())||host==null||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||!(u.getPath()==null||u.getPath().isEmpty()||"/".equals(u.getPath())))return "";if(u.getPort()!=-1&&u.getPort()!=443)return "";if(host.equals("localhost")||host.matches("[0-9.]+"))return "";return "https://"+host.toLowerCase(Locale.ROOT);}catch(Exception e){return "";}
+  @Override public void onCreate(Bundle state) {
+    super.onCreate(state);
+    prefs = getSharedPreferences("sam_central", MODE_PRIVATE);
+    String previousOrigin = prefs.getString("origin", CENTRAL_ORIGIN);
+    if (!CENTRAL_ORIGIN.equals(previousOrigin)) {
+      prefs.edit().remove("origin").remove("verifier").remove("verifierTime").apply();
+    }
+    consumeIntent(getIntent());
+    launch();
   }
-  private void setup(){
-    ready=false;ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);LinearLayout page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(28),dp(50),dp(28),dp(30));page.setBackgroundColor(Color.rgb(244,245,247));scroll.addView(page);page.addView(label("SAM CONECTA",28,Color.rgb(217,62,54)));page.addView(label(BuildConfig.IS_ADMIN?"Aplicativo ADM":"Sua rede de negócios",19,Color.rgb(23,29,38)));
-    TextView intro=label("Conecte este aplicativo à sua central",25,Color.rgb(23,29,38));intro.setPadding(0,dp(42),0,dp(16));page.addView(intro);
-    TextView hint=label("Informe a URL HTTPS da plataforma publicada. O app usará os mesmos usuários, produtos e configurações do painel web.",16,Color.rgb(90,102,119));page.addView(hint);
-    EditText input=new EditText(this);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);input.setSingleLine(true);input.setText(origin);input.setHint("https://seu-site.netlify.app");input.setTextSize(16);LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(-1,dp(64));ip.topMargin=dp(30);page.addView(input,ip);
-    Button connect=button("Conectar à central");LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,dp(54));bp.topMargin=dp(20);page.addView(connect,bp);connect.setOnClickListener(v->{String target=validOrigin(input.getText().toString());if(target.isEmpty()){input.setError("Use somente a origem HTTPS, sem caminho nem parâmetros.");return;}origin=target;pendingCode="";pendingOrder="";prefs.edit().putString("origin",origin).remove("verifier").apply();CookieManager.getInstance().removeAllCookies(null);WebStorage.getInstance().deleteAllData();launch();});
-    TextView note=label("Primeiro acesso: publique o projeto web e configure o Firebase. Esta tela não cria contas nem simula pagamentos.",14,Color.rgb(90,102,119));note.setPadding(0,dp(30),0,0);page.addView(note);setContentView(scroll);
+
+  private TextView label(String text, int size, int color) {
+    TextView view = new TextView(this);
+    view.setText(text);
+    view.setTextSize(size);
+    view.setTextColor(color);
+    return view;
   }
-  private boolean own(Uri uri){return uri!=null&&"https".equals(uri.getScheme())&&origin.equals("https://"+uri.getHost())&&(uri.getPort()==-1||uri.getPort()==443)&&uri.getUserInfo()==null;}
+
+  private boolean own(Uri uri){return uri!=null&&"https".equals(uri.getScheme())&&CENTRAL_ORIGIN.equals("https://"+uri.getHost())&&(uri.getPort()==-1||uri.getPort()==443)&&uri.getUserInfo()==null;}
   private void launch(){
     if(web!=null){web.removeJavascriptInterface("SamNative");web.destroy();}
     ready=false;root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setFitsSystemWindows(true);root.setBackgroundColor(Color.rgb(21,25,30));
-    LinearLayout toolbar=new LinearLayout(this);toolbar.setPadding(dp(15),dp(3),dp(8),dp(3));toolbar.setGravity(Gravity.CENTER_VERTICAL);TextView brand=label(BuildConfig.IS_ADMIN?"SAM CONECTA · ADM":"SAM CONECTA",14,Color.WHITE);brand.setTypeface(null,android.graphics.Typeface.BOLD);toolbar.addView(brand,new LinearLayout.LayoutParams(0,-2,1));Button options=new Button(this);options.setText("Central");options.setAllCaps(false);options.setTextSize(13);options.setTextColor(Color.WHITE);options.setBackgroundColor(Color.TRANSPARENT);options.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Sua central").setMessage(origin+"\n\nOs dados da conta ficam na plataforma conectada.").setPositiveButton("Continuar",null).setNeutralButton("Atualizar",(d,w)->web.reload()).setNegativeButton("Trocar URL",(d,w)->new AlertDialog.Builder(this).setTitle("Trocar central?").setMessage("A sessão local será encerrada ao conectar outra URL.").setPositiveButton("Trocar",(d2,w2)->setup()).setNegativeButton("Voltar",null).show()).show());toolbar.addView(options,new LinearLayout.LayoutParams(dp(90),dp(43)));root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(47)));
-    web=new WebView(this);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+    LinearLayout toolbar = new LinearLayout(this);
+    toolbar.setPadding(dp(15), dp(3), dp(8), dp(3));
+    toolbar.setGravity(Gravity.CENTER_VERTICAL);
+    TextView brand = label(BuildConfig.IS_ADMIN ? "SAM CONECTA · ADM" : "SAM CONECTA", 14, Color.WHITE);
+    brand.setTypeface(null, android.graphics.Typeface.BOLD);
+    toolbar.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
+    Button refresh = new Button(this);
+    refresh.setText("Atualizar");
+    refresh.setAllCaps(false);
+    refresh.setTextSize(13);
+    refresh.setTextColor(Color.WHITE);
+    refresh.setBackgroundColor(Color.TRANSPARENT);
+    refresh.setOnClickListener(v -> web.reload());
+    toolbar.addView(refresh, new LinearLayout.LayoutParams(dp(90), dp(43)));
+    root.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(47)));
+    web=new WebView(this);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));
+    navigation = new LinearLayout(this);
+    navigation.setBackgroundColor(Color.WHITE);
+    navigation.setElevation(dp(5));
+    root.addView(navigation,new LinearLayout.LayoutParams(-1,dp(64)));
+    renderNavigation(BuildConfig.IS_ADMIN,BuildConfig.IS_ADMIN ? "central" : "explorar");
+    setContentView(root);
     WebView.setWebContentsDebuggingEnabled(false);WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(true);s.setGeolocationEnabled(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setMediaPlaybackRequiresUserGesture(true);s.setJavaScriptCanOpenWindowsAutomatically(false);CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
     web.addJavascriptInterface(new Bridge(),"SamNative");
     web.setWebViewClient(new WebViewClient(){
@@ -52,20 +79,71 @@ public class MainActivity extends Activity {
       @Override public boolean shouldOverrideUrlLoading(WebView view,String value){return navigate(Uri.parse(value));}
       @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap favicon){ready=false;}
       @Override public void onReceivedSslError(WebView view,android.webkit.SslErrorHandler handler,android.net.http.SslError error){handler.cancel();new AlertDialog.Builder(MainActivity.this).setTitle("Conexão segura indisponível").setMessage("Confira o certificado HTTPS da central antes de continuar.").setPositiveButton("Fechar",null).show();}
-      @Override public void onReceivedError(WebView view,WebResourceRequest req,WebResourceError error){if(req.isForMainFrame())Toast.makeText(MainActivity.this,"A central não respondeu. Confira sua internet e a URL.",Toast.LENGTH_LONG).show();}
+      @Override public void onReceivedError(WebView view,WebResourceRequest req,WebResourceError error){if(req.isForMainFrame())Toast.makeText(MainActivity.this,"A central não respondeu. Confira sua conexão com a internet.",Toast.LENGTH_LONG).show();}
     });
-    web.setWebChromeClient(new WebChromeClient(){@Override public boolean onShowFileChooser(WebView view,ValueCallback<Uri[]> cb,FileChooserParams params){if(fileCallback!=null)fileCallback.onReceiveValue(null);fileCallback=cb;Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);pick.setType("image/*");pick.addCategory(Intent.CATEGORY_OPENABLE);try{startActivityForResult(pick,41);}catch(Exception e){fileCallback.onReceiveValue(null);fileCallback=null;}return true;}});
-    web.loadUrl(origin+"/"+(BuildConfig.IS_ADMIN?"#central":"#explorar"));
+    web.setWebChromeClient(new WebChromeClient(){@Override public boolean onShowFileChooser(WebView view,ValueCallback<Uri[]> cb,FileChooserParams params){if(fileCallback!=null)fileCallback.onReceiveValue(null);fileCallback=cb;Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);pick.setType("image/*");pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,params.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE);pick.addCategory(Intent.CATEGORY_OPENABLE);try{startActivityForResult(pick,41);}catch(Exception e){fileCallback.onReceiveValue(null);fileCallback=null;}return true;}});
+    web.loadUrl(CENTRAL_ORIGIN+"/"+(BuildConfig.IS_ADMIN?"#central":"#explorar"));
   }
   private boolean navigate(Uri uri){if(own(uri))return false;if(scheme.equals(uri.getScheme())){handleLink(uri);return true;}external(uri.toString());return true;}
   private void external(String value){
     try{Uri u=Uri.parse(value);String h=u.getHost();boolean mp=h!=null&&(h.equals("mercadopago.com")||h.endsWith(".mercadopago.com")||h.equals("mercadopago.com.br")||h.endsWith(".mercadopago.com.br"));if(!"https".equals(u.getScheme())||u.getUserInfo()!=null||(!mp&&!own(u)))return;startActivity(new Intent(Intent.ACTION_VIEW,u));}catch(Exception e){Toast.makeText(this,"Não foi possível abrir o navegador.",Toast.LENGTH_SHORT).show();}
   }
+  private void renderNavigation(boolean admin, String route) {
+    if (navigation.getChildCount() > 0 && navigationAdmin == admin && route.equals(navigationRoute)) return;
+    navigationAdmin = admin;
+    navigationRoute = route;
+    navigation.removeAllViews();
+    if (admin) {
+      addTab("central", "Painel", android.R.drawable.ic_menu_view);
+      addTab("catalogo", "Catálogo", android.R.drawable.ic_menu_agenda);
+      addTab("pedidos-adm", "Pedidos", android.R.drawable.ic_menu_recent_history);
+    } else {
+      addTab("explorar", "Início", android.R.drawable.ic_menu_compass);
+      addTab("vendas", "Vender", android.R.drawable.ic_menu_add);
+      addTab("pedidos", "Pedidos", android.R.drawable.ic_menu_recent_history);
+      addTab("perfil", "Perfil", android.R.drawable.ic_menu_myplaces);
+    }
+    addTab("more", "Mais", android.R.drawable.ic_menu_more);
+  }
+
+  private void addTab(String route, String title, int image) {
+    boolean selected = route.equals(navigationRoute);
+    int color = selected ? Color.rgb(145,54,38) : Color.rgb(83,70,65);
+    LinearLayout tab = new LinearLayout(this);
+    tab.setOrientation(LinearLayout.VERTICAL);
+    tab.setGravity(Gravity.CENTER);
+    tab.setContentDescription(title);
+    tab.setSelected(selected);
+    tab.setFocusable(true);
+    if (selected) tab.setBackgroundColor(Color.rgb(252,235,229));
+    ImageView icon = new ImageView(this);
+    icon.setImageResource(image);
+    icon.setColorFilter(color);
+    tab.addView(icon,new LinearLayout.LayoutParams(dp(22),dp(22)));
+    TextView caption = label(title,11,color);
+    tab.addView(caption);
+    navigation.addView(tab,new LinearLayout.LayoutParams(0,-1,1));
+    tab.setOnClickListener(view -> {
+      if (web.getUrl()==null || !own(Uri.parse(web.getUrl()))) return;
+      if ("more".equals(route)) {
+        web.evaluateJavascript("document.querySelector('.mobile-menu')?.click()",null);
+      } else {
+        renderNavigation(navigationAdmin,route);
+        web.evaluateJavascript("location.hash="+JSONObject.quote(route),null);
+      }
+    });
+  }
+
   private class Bridge {
+    @JavascriptInterface public void syncNavigation(boolean admin,String route) {
+      runOnUiThread(() -> {
+        if (web.getUrl()!=null && own(Uri.parse(web.getUrl()))) renderNavigation(admin,route);
+      });
+    }
     @JavascriptInterface public boolean isAdminApp(){return BuildConfig.IS_ADMIN;}
     @JavascriptInterface public void openExternal(String url){runOnUiThread(()->{if(own(Uri.parse(web.getUrl())))external(url);});}
     @JavascriptInterface public void openAuthentication(){runOnUiThread(()->{
-      try{if(!own(Uri.parse(web.getUrl())))return;byte[] bytes=new byte[32];new SecureRandom().nextBytes(bytes);String verifier=android.util.Base64.encodeToString(bytes,android.util.Base64.NO_PADDING|android.util.Base64.NO_WRAP|android.util.Base64.URL_SAFE);String challenge=android.util.Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes("UTF-8")),android.util.Base64.NO_PADDING|android.util.Base64.NO_WRAP|android.util.Base64.URL_SAFE);prefs.edit().putString("verifier",verifier).putLong("verifierTime",System.currentTimeMillis()).apply();external(origin+"/mobile-auth.html?challenge="+challenge+"&client="+(BuildConfig.IS_ADMIN?"adm":"user"));}catch(Exception e){Toast.makeText(MainActivity.this,"Não foi possível iniciar o login.",Toast.LENGTH_SHORT).show();}
+      try{if(!own(Uri.parse(web.getUrl())))return;byte[] bytes=new byte[32];new SecureRandom().nextBytes(bytes);String verifier=android.util.Base64.encodeToString(bytes,android.util.Base64.NO_PADDING|android.util.Base64.NO_WRAP|android.util.Base64.URL_SAFE);String challenge=android.util.Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes("UTF-8")),android.util.Base64.NO_PADDING|android.util.Base64.NO_WRAP|android.util.Base64.URL_SAFE);prefs.edit().putString("verifier",verifier).putLong("verifierTime",System.currentTimeMillis()).apply();external(CENTRAL_ORIGIN+"/mobile-auth.html?challenge="+challenge+"&client="+(BuildConfig.IS_ADMIN?"adm":"user"));}catch(Exception e){Toast.makeText(MainActivity.this,"Não foi possível iniciar o login.",Toast.LENGTH_SHORT).show();}
     });}
     @JavascriptInterface public void webReady(){runOnUiThread(()->{if(own(Uri.parse(web.getUrl()))){ready=true;deliver();if(BuildConfig.IS_ADMIN&&Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED&&!prefs.getBoolean("notificationAsked",false)){prefs.edit().putBoolean("notificationAsked",true).apply();requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},77);}}});}
     @JavascriptInterface public void notify(String title,String message,String eventId){runOnUiThread(()->{if(own(Uri.parse(web.getUrl())))notifyEvent(title,message,eventId);});}
@@ -88,7 +166,23 @@ public class MainActivity extends Activity {
     if(!pendingOrder.isEmpty()){String order=pendingOrder;pendingOrder="";web.evaluateJavascript("window.onNativeReturn&&window.onNativeReturn("+JSONObject.quote(order)+")",null);}
   }
   @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);consumeIntent(intent);}
-  @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(requestCode==41&&fileCallback!=null){fileCallback.onReceiveValue(resultCode==RESULT_OK&&data!=null?new Uri[]{data.getData()}:null);fileCallback=null;}}
+  @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    super.onActivityResult(requestCode, resultCode, data);
+    if (requestCode != 41 || fileCallback == null) return;
+    ValueCallback<Uri[]> callback = fileCallback;
+    fileCallback = null;
+    Uri[] result = null;
+    if (resultCode == RESULT_OK && data != null) {
+      ClipData selection = data.getClipData();
+      if (selection != null) {
+        result = new Uri[selection.getItemCount()];
+        for (int i = 0; i < result.length; i++) result[i] = selection.getItemAt(i).getUri();
+      } else if (data.getData() != null) {
+        result = new Uri[] {data.getData()};
+      }
+    }
+    callback.onReceiveValue(result);
+  }
   @Override public void onBackPressed(){if(web!=null&&web.canGoBack())web.goBack();else super.onBackPressed();}
   @Override protected void onDestroy(){if(web!=null){web.removeJavascriptInterface("SamNative");web.destroy();}super.onDestroy();}
 }

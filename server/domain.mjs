@@ -30,7 +30,10 @@ export function profileInput(data,settings){
 export function productInput(data,settings){
   const category=text(data.category,1,60);assert(settings.categories.includes(category),400,'CATEGORY','Categoria não disponível.');
   assert(['online','manual'].includes(data.saleMode),400,'MODE','Escolha pagamento online ou negociação assistida.');
-  return {title:text(data.title,3,120),description:text(data.description,10,6000),category,priceCents:integer(data.priceCents,100),affiliateBp:integer(data.affiliateBp,0,10000),image:image(data.image),saleMode:data.saleMode,stock:integer(data.stock,0,1000000)};
+  const gallery=data.images ?? [data.image];
+  assert(Array.isArray(gallery)&&gallery.length<=10,400,'IMAGE_LIMIT','Escolha até 10 fotos.');
+  const images=gallery.map(image).filter(Boolean);
+  return {title:text(data.title,3,120),description:text(data.description,10,6000),category,priceCents:integer(data.priceCents,100),affiliateRequested:data.affiliateRequested===true,images,saleMode:data.saleMode,stock:integer(data.stock,0,1000000)};
 }
 export function splitMoney(total,feeBp,affiliateBp){
   integer(total,0);integer(feeBp,0,10000);integer(affiliateBp,0,10000);

@@ -79,3 +79,60 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .nav a { transition: none; }
 }
+
+/* Vitrine e galeria */
+:root { --red:#a94131; --redsoft:#fcebe5; --bg:#f8f4ee; --ink:#29221f; }
+body { background:var(--bg); }
+.sidebar { background:#29221f; }
+.nav a.active { background:#7d392e; border-color:#c67562; box-shadow:inset 3px 0 #f3ae9a; }
+.topbar { background:#fffcf8f5; }
+.button:hover { background:#883426; }
+.catalog-tools { background:#fff; border:1px solid var(--line); border-radius:16px; padding:12px; }
+.product-card { overflow:hidden; border-radius:16px; }
+.product-card .product-image { aspect-ratio:4/3; height:auto; width:100%; object-fit:cover; }
+.product-price { color:#9a3728; }
+.product-gallery { display:flex; gap:12px; overflow-x:auto; scroll-snap-type:x mandatory; }
+.product-gallery .detail-image { flex:0 0 100%; width:100%; height:clamp(180px,44vw,350px); object-fit:contain; scroll-snap-align:start; background:#f6f1ec; }
+.photo-picker { border:1px solid var(--line); border-radius:14px; margin:16px 0; padding:12px; min-width:0; }
+.retained-photo { display:inline-flex; align-items:center; gap:6px; margin:4px 10px 8px 0; }
+.retained-photo img { width:48px; height:48px; object-fit:cover; border-radius:8px; }
+
+@media (min-width:360px) and (max-width:620px) {
+  .product-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .product-body { padding:12px; }
+  .product-body .row { gap:6px; }
+  .product-body .button { width:100%; min-height:44px; }
+}
+
+.bottom-nav { display:none; }
+@media (max-width: 850px) {
+  .bottom-nav {
+    position:fixed;
+    inset:auto 0 0;
+    z-index:22;
+    display:flex;
+    justify-content:space-around;
+    padding:5px 8px calc(5px + env(safe-area-inset-bottom,0px));
+    background:#fffdf9;
+    border-top:1px solid #edd7cd;
+    box-shadow:0 -5px 20px #38282013;
+  }
+  .bottom-nav a,.bottom-nav button {
+    flex:1;
+    display:grid;
+    justify-items:center;
+    align-content:center;
+    gap:2px;
+    min-height:52px;
+    padding:3px;
+    color:#574842;
+    background:transparent;
+    border-radius:14px;
+    font-size:.75rem;
+    text-decoration:none;
+  }
+  .bottom-nav [aria-current="page"] { color:#913626; background:#fcebe5; font-weight:700; }
+  .content { padding-bottom:calc(86px + env(safe-area-inset-bottom,0px)); }
+  .native-navigation .bottom-nav { display:none; }
+  .native-navigation .content { padding-bottom:28px; }
+}
