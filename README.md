@@ -1,4 +1,4 @@
-# SAM CONECTA · versão web 0.1.8
+# SAM CONECTA · versão web 0.2.0
 
 Marketplace em português com vendedores, afiliados, painel web principal e dois aplicativos Android conectados ao mesmo servidor. Nome inicial editável pelo proprietário.
 
@@ -73,3 +73,7 @@ Para compilar Android, siga [ANDROID.md](docs/ANDROID.md). O arquivo de assinatu
 | `.env.example` | Nomes das variáveis sem credenciais |
 
 Não coloque a conta de serviço Firebase, a chave de criptografia, tokens Mercado Pago ou a assinatura Android no GitHub. A configuração pública Web do Firebase é diferente da conta de serviço privada.
+
+A versão 0.1.9 inclui checkout próprio e conciliação do Mercado Pago. [Guia do checkout SAM](docs/CHECKOUT-SAM-0.1.9.md).
+
+**Versão 0.2.0:** checkout principal com Pix, cartões e criptomoedas NOWPayments incorporados, sem emissão de novos boletos. [Guia de publicação e ativação](docs/CHECKOUT-SAM-0.2.0.md).

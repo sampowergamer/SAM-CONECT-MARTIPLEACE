@@ -1,4 +1,6 @@
-# Repasses Mercado Pago e NOWPayments
+# Repasses Mercado Pago e NOWPayments (histórico 0.1.6–0.1.9)
+
+A partir de 0.2.0, use [o guia de checkout atual](CHECKOUT-SAM-0.2.0.md). A cripto é gerada na página SAM e pode ser habilitada para vendas centralizadas mediante autorização.
 
 Depois do deploy, entre como proprietário. A partir da versão 0.1.7, cadastre as chaves da NOWPayments diretamente em **ADM → Integrações**. Os controles de ativação ficam em **Mais → Promoções e pagamentos**.
 

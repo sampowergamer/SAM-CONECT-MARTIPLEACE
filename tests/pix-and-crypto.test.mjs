@@ -170,7 +170,7 @@ test('NOWPayments usa cobrança em reais e só liquida o pedido com pagamento in
   await service.commerce.saveSettings(owner,{...switches,nowPaymentsEnabled:true});
   const own=await (await request('/catalog/owner_offer/checkout')).json();
   const other=await (await request('/catalog/partner_offer/checkout')).json();
-  assert.deepEqual(own.options.map(option=>option.id),['mercadopago','nowpayments']);
+  assert.deepEqual(own.options.map(option=>option.id),['mercadopago','nowpayments-embedded']);
   assert.deepEqual(other.options.map(option=>option.id),['mercadopago']);
   const order={productId:'owner_offer',affiliateId:'affiliate',paymentMethod:'nowpayments',expectedTotalCents:10000};
   await assert.rejects(service.createOrder(user(),{...order,productId:'partner_offer'},'crypto-partner-fixture'),{code:'NOW_SELLER'});

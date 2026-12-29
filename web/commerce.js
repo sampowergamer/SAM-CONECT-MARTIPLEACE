@@ -8,13 +8,13 @@ const action=(label,name,id,style='secondary small')=>`<button class="button ${s
 const destination=(label,route,style='secondary')=>`<a class="button ${style}" href="#${esc(route)}">${esc(label)}</a>`;
 const cash=(amount=0)=>decimal(amount).replace('.',',');
 
-const paymentLabels={credit:'Crédito',debit:'Débito elegível',pix:'Pix',crypto:'Criptomoedas'};
-const receivedLabels={credit:'Crédito',debit:'Débito',pix:'Pix',card:'Cartão',prepaid:'Cartão pré-pago',balance:'Saldo',transfer:'Transferência',crypto:'Criptomoedas'};
+const paymentLabels={credit:'Crédito',debit:'Débito elegível',pix:'Pix',boleto:'Boleto',crypto:'Criptomoedas'};
+const receivedLabels={credit:'Crédito',debit:'Débito',pix:'Pix',boleto:'Boleto',card:'Cartão',prepaid:'Cartão pré-pago',balance:'Saldo',transfer:'Transferência',crypto:'Criptomoedas'};
 const providerNames={mercadopago:'Mercado Pago',stripe:'Stripe',nowpayments:'NOWPayments'};
 
 export function orderPaymentLabel(order){
   if(order.saleMode!=='online')return '';
-  const provider=providerNames[order.paymentProvider]||'Mercado Pago';
+  const provider=order.embedded?'SAM CONECTA':providerNames[order.paymentProvider]||'Mercado Pago';
   return [provider,receivedLabels[order.receivedMethod]].filter(Boolean).join(' · ');
 }
 
@@ -42,12 +42,12 @@ export function checkoutReview({item,options,kind,user,brand}){
             ${options.map((option,index)=>`<label class="checkout-option">
               <input type="radio" name="method" data-collection="${esc(option.collectionMode||'standard')}" value="${esc(option.id)}" ${index===0?'checked':''} required>
               <span class="checkout-option-label"><span class="checkout-provider">${esc(option.provider)} ${option.test?'· ambiente de teste':''}</span>
-                ${option.collectionMode==='central'?'<small>Recebido pela SAM CONECTA, com repasse ao vendedor.</small>':''}<span class="payment-marks">${option.methods.length?paymentMarks(option.methods):'Confira os meios disponíveis na página do provedor.'}</span></span>
+                ${option.collectionMode==='central'?'<small>Recebido pela SAM CONECTA, com repasse ao vendedor.</small>':''}<span class="payment-marks">${option.methods.length?paymentMarks(option.methods):'Confira os meios disponíveis para o pedido.'}</span></span>
             </label>`).join('')}
           </fieldset>
-          <p class="footer-note">O provedor selecionado processa o pagamento. A confirmação aparece em Meus pedidos.</p>
+          <p class="footer-note">A confirmação aparece em Meus pedidos. Pagamentos em reais são processados pelo Mercado Pago; criptomoedas, pela NOWPayments.</p>
           <div data-checkout-error role="alert"></div>
-          ${user?'<button class="button full" type="submit">Continuar para o pagamento</button>':action('Entrar para pagar','login','','full')}
+          ${user?'<button class="button full" type="submit">Continuar para pagar</button>':action('Entrar para pagar','login','','full')}
         </form>`:`<p>Este pedido está sem um meio de pagamento disponível no momento.</p>`}
       </section>
     </div>`;
@@ -130,10 +130,10 @@ export function adminCommercePage(data,plans,promotions,invites){
       ${destination('Configurações de pagamento','configuracoes','secondary small')}
       ${check('Receber as vendas de terceiros na conta SAM CONECTA','centralCollection',config.centralCollection,'O vendedor recebe por repasse Pix após a confirmação e liberação do pagamento e conclusão da entrega.')}
       ${!config.centralCollection?check('Confirmo que o Mercado Pago autorizou contratualmente este modelo de recebimento e repasse','centralAuthorized',false):''}
-      <p class="footer-note">A opção central usa somente Mercado Pago para vendas de terceiros. Stripe e NOWPayments continuam disponíveis nos anúncios próprios e pacotes conforme seus controles. A taxa do ADM e a comissão são descontadas do repasse; a plataforma assume as tarifas do provedor.</p>
+      <p class="footer-note">A opção central usa Mercado Pago; NOWPayments também pode ser ativada para vendas de terceiros com autorização e liquidação em reais. Stripe continua disponível conforme seus controles. A taxa do ADM e a comissão definem o valor combinado do vendedor; a plataforma assume as tarifas do provedor.</p>
       <hr><h3>Meios exibidos no Mercado Pago</h3>
       <div class="row">${check('Crédito','mpCredit',config.mpCredit)}${check('Débito','mpDebit',config.mpDebit)}${check('Pix','mpPix',config.mpPix)}</div>
-      <p class="footer-note">Marque os meios habilitados na sua conta. A seleção final aparece no Mercado Pago.</p>
+      <p class="footer-note">Marque os meios habilitados na sua conta. Disponibilidade e parcelamento dependem da conta e do emissor.</p>
       <hr><div class="grid two">
         <div><h3>Repasses pelo Mercado Pago</h3>
           ${check('Ativar Pix de vendedores, convites e comissões','mpPayoutsEnabled',config.mpPayoutsEnabled,status(data.mpPayoutsConfigured))}
@@ -141,8 +141,11 @@ export function adminCommercePage(data,plans,promotions,invites){
         </div>
         <div class="commerce-provider-settings"><h3>NOWPayments</h3>
           ${check('Aceitar criptomoedas','nowPaymentsEnabled',config.nowPaymentsEnabled,data.nowPaymentsConfigured?'Credenciais cadastradas':'Cadastre as chaves em Integrações')}
+          ${check('Aceitar cripto em vendas de terceiros pela central','nowCentralCollection',config.nowCentralCollection)}
+          ${!config.nowCentralCollection?check('Confirmo autorização da NOWPayments para recebimento de terceiros e capacidade de converter e financiar os repasses em reais','nowCentralAuthorized',false):''}
+          <p class="footer-note">O pagamento em cripto não cria saldo Mercado Pago automaticamente. O ADM registra a conversão e o saldo em reais antes de liberar repasses.</p>
           ${field('Webhook NOWPayments','nowWebhook',new URL('/api/webhooks/nowpayments',location.origin).href,'url','readonly')}
-          <p>Disponível para anúncios da plataforma e pacotes de promoção.</p>
+          <p>Disponível para anúncios próprios e pacotes; vendas de terceiros exigem receber em cripto pela central e posterior conversão.</p>
           ${destination('Configurar NOWPayments','integracoes','secondary small')}
         </div>
       </div>

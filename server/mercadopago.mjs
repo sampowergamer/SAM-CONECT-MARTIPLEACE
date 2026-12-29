@@ -22,7 +22,7 @@ export class MercadoPago {
   async checkout(order,token,returnToken){
     const returnUrl=`${this.env.APP_URL}/retorno.html?order=${order.id}&token=${returnToken}`;
     const fee=order.platformCents+order.affiliateCents;
-    const preference={items:[{id:order.productId,title:order.productTitle,quantity:1,currency_id:'BRL',unit_price:order.totalCents/100}],external_reference:order.id,back_urls:{success:returnUrl,pending:returnUrl,failure:returnUrl},auto_return:'approved',notification_url:`${this.env.APP_URL}/api/webhooks/mercadopago?order=${order.id}`,metadata:{order_id:order.id},...(order.useSplit&&fee>0?{marketplace_fee:fee/100}:{})};
+    const preference={items:[{id:order.productId,title:order.productTitle,quantity:1,currency_id:'BRL',unit_price:order.totalCents/100}],external_reference:order.id,back_urls:{success:returnUrl,pending:returnUrl,failure:returnUrl},auto_return:'approved',notification_url:`${this.env.APP_URL}/api/webhooks/mercadopago?order=${order.id}`,metadata:{order_id:order.id},payment_methods:{excluded_payment_types:[{id:'ticket'}]},...(order.useSplit&&fee>0?{marketplace_fee:fee/100}:{})};
     const result=await this.request('/checkout/preferences',token,preference,'POST',order.id);
     const url=order.liveMode?result.init_point:result.sandbox_init_point;
     assert(url&&/^https:\/\/([a-z0-9-]+\.)*mercadopago\.(com|com\.br)\//i.test(url),502,'CHECKOUT_URL','O provedor não retornou uma URL de checkout válida.');

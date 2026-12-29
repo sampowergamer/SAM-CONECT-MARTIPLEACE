@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#fbf8f2"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>Pagamento | SAM CONECTA</title><link rel="icon" href="/logo.svg" type="image/svg+xml"><link rel="stylesheet" href="/pagar.css"></head>
+<body>
+<header class="top"><a class="brand" href="/#pedidos"><img src="/logo.svg" alt="" width="40" height="40"><strong id="brand">SAM CONECTA</strong></a><span class="secure">Pagamento seguro</span></header>
+<main class="checkout"><a class="back" id="back" href="/#pedidos" aria-label="Voltar aos pedidos">← Meus pedidos</a><h1>Finalizar pagamento</h1>
+<div class="layout">
+<aside class="summary panel"><h2>Resumo do pedido</h2><p id="product" class="product">Carregando pedido…</p><p class="order-id" id="order-id"></p><div class="total"><span>Total a pagar</span><strong id="total">—</strong></div><div class="trust"><span class="shield">✓</span><div><strong>Compra pelo SAM CONECTA</strong><small>Acompanhe a confirmação no seu pedido.</small></div></div></aside>
+<section class="panel payment" aria-labelledby="payment-heading"><h2 id="payment-heading">Como deseja pagar?</h2><div id="message" role="status" aria-live="polite">Carregando as opções de pagamento…</div><div id="details"></div><div id="sam-payment-brick" aria-label="Formulário seguro de pagamento"></div><div id="sam-status-brick"></div><div id="actions" class="actions"></div><div id="error" role="alert" hidden></div><p class="processor" id="processor">Transação processada com segurança pelo Mercado Pago. O SAM CONECTA não armazena os dados do seu cartão. A identificação do recebedor ou do processador pode aparecer no banco, boleto ou fatura.</p></section>
+</div></main><script type="module" src="/pagar.js"></script>
+</body></html>

@@ -6,10 +6,12 @@ const sources=new Map([
   ['seller',{table:'orders',recipient:'sellerId'}],
 ]);
 const busyStates=new Set(['submitting','pending','review']);
-const centralReady=order=>order?.collectionMode==='central'&&order.liveMode===true&&order.paymentStatus==='paid'&&order.fundsReleased===true&&order.fulfillment==='completed'&&!order.needsAttention&&order.providerNetCents>=order.sellerCents+order.affiliateCents;
+const centralReady=order=>order?.collectionMode==='central'&&order.liveMode===true&&order.paymentStatus==='paid'&&order.fundsReleased===true&&order.fulfillment==='completed'&&!order.needsAttention&&(order.paymentProvider==='nowpayments'?order.nowSettlement?.fundedCents:order.providerNetCents)>=order.sellerCents+order.affiliateCents;
+const cryptoReady=order=>order?.cryptoEmbedded&&order.paymentProvider==='nowpayments'&&order.paymentStatus==='paid'&&order.fundsReleased===true&&order.nowSettlement?.fundedCents>=order.affiliateCents&&!order.needsAttention;
 function available(kind,source,order){
   if(kind==='seller')return centralReady(source)?Math.max(0,source.sellerCents-(source.sellerPaidCents||0)):0;
   if(source.centralCollection&&!centralReady(order))return 0;
+  if(source.cryptoCollection&&!source.centralCollection&&!cryptoReady(order))return 0;
   if(kind==='invite')return source.state==='approved'?source.amountCents:0;
   if(source.paymentStatus&&!['paid','partially_refunded'].includes(source.paymentStatus))return 0;
   return Math.max(0,source.earnedCents-(source.paidCents||0));
@@ -62,7 +64,7 @@ export class PixTransfers {
     const source=await store.get(definition.table,key(targetId));
     assert(source,404,'NOT_FOUND','Comissão ou recompensa não encontrada.');
     if(kind==='seller')assert(source.collectionMode==='central',409,'PAYOUT_TYPE','Este pedido não pertence ao recebimento centralizado.');
-    const order=kind==='commission'&&source.centralCollection?await store.get('orders',source.orderId):null;
+    const order=kind==='commission'&&(source.centralCollection||source.cryptoCollection)?await store.get('orders',source.orderId):null;
     return {table:definition.table,source,recipientId:source[definition.recipient],order};
   }
   async preview(user,kind,targetId){
@@ -76,7 +78,7 @@ export class PixTransfers {
     return {
       kind,targetId,recipientName:profile?.fullName||'',
       availableCents:available(kind,source,order),destination:safeDestination(destination),
-      blockedReason:(kind==='seller'||source.centralCollection)&&!centralReady(kind==='seller'?source:order)?'Repasse bloqueado até pagamento integral confirmado, saldo liberado, entrega concluída e valor líquido suficiente. Confira eventuais estornos ou contestações.':'',
+      blockedReason:(kind==='seller'||source.centralCollection)&&!centralReady(kind==='seller'?source:order)?'Repasse bloqueado até pagamento integral confirmado, saldo liberado, entrega concluída e valor líquido suficiente. Confira eventuais estornos ou contestações.':source.cryptoCollection&&!cryptoReady(order)?'Aguarde a conversão e o saldo em reais registrado no ADM.':'',
       locked:Boolean(source.pendingPixId),programEnabled:settings.mpPayoutsEnabled,
       enabled:settings.mpPayoutsEnabled&&this.gateway.configured(),
       transfer:transfer?safeTransfer(transfer):null,
@@ -99,7 +101,7 @@ export class PixTransfers {
     const amountCents=integer(body.amountCents,1);
     // Atualiza o pagamento diretamente no provedor antes de autorizar uma saída.
     const initial=await this.source(this.store,kind,targetId);
-    if(kind==='seller'||initial.source.centralCollection)await this.service.syncOrder(kind==='seller'?targetId:initial.source.orderId);
+    if(kind==='seller'||initial.source.centralCollection||initial.source.cryptoCollection)await this.service.syncOrder(kind==='seller'?targetId:initial.source.orderId);
     const reservation=await this.store.transaction(async tx=>{
       const again=await tx.get('pixTransferKeys',idemId);
       if(again)return {existing:await tx.get('pixTransfers',again.transferId)};

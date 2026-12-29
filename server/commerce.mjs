@@ -1,7 +1,8 @@
 import {assert,boolean,defaults,hash,id,integer,key,now,ready,text} from './domain.mjs';
 import {trustedCheckout} from './stripe.mjs';
+import {embeddedMethods} from './mp-embedded.mjs';
 
-const commerceDefaults={revision:0,promotionsEnabled:false,invitesEnabled:false,inviteRewardCents:0,stripeCard:false,stripePix:false,mpCredit:false,mpDebit:false,mpPix:false,mpPayoutsEnabled:false,nowPaymentsEnabled:false,centralCollection:false};
+const commerceDefaults={revision:0,promotionsEnabled:false,invitesEnabled:false,inviteRewardCents:0,stripeCard:false,stripePix:false,mpCredit:false,mpDebit:false,mpPix:false,mpBoleto:false,mpPayoutsEnabled:false,nowPaymentsEnabled:false,centralCollection:false,nowCentralCollection:false};
 const isCurrent=promotion=>promotion?.endsAt&&Date.parse(promotion.endsAt)>Date.now();
 const usablePack=order=>order?.kind==='promotion'&&order.paymentStatus==='paid'&&order.liveMode===true;
 const clientName=value=>['android','android-adm'].includes(value)?value:'web';
@@ -18,7 +19,14 @@ export class Commerce {
     if(body.mpPayoutsEnabled!==undefined)next.mpPayoutsEnabled=boolean(body.mpPayoutsEnabled);
     if(body.nowPaymentsEnabled!==undefined)next.nowPaymentsEnabled=boolean(body.nowPaymentsEnabled);
     const initial=await this.settings();
+    next.mpBoleto=false; // Boleto desativado para novas cobranças.
     if(body.centralCollection!==undefined)next.centralCollection=boolean(body.centralCollection);
+    if(body.nowCentralCollection!==undefined)next.nowCentralCollection=boolean(body.nowCentralCollection);
+    if(next.nowCentralCollection&&!initial.nowCentralCollection){
+      assert(body.nowCentralAuthorized===true,409,'NOW_CENTRAL_AUTHORIZATION','Confirme a autorização da NOWPayments e sua capacidade de converter para BRL e financiar os repasses.');
+      assert((next.centralCollection??initial.centralCollection)&&(next.nowPaymentsEnabled??initial.nowPaymentsEnabled),409,'NOW_CENTRAL','Ative recebimento central e criptomoedas primeiro.');
+    }
+    if((next.centralCollection??initial.centralCollection)===false)next.nowCentralCollection=false;
     if(next.centralCollection&&!initial.centralCollection){
       assert(body.centralAuthorized===true,409,'CENTRAL_AUTHORIZATION','Confirme a autorização contratual do Mercado Pago para receber vendas de terceiros e fazer repasses.');
       const credentials=await this.service.mp.credentials();
@@ -40,7 +48,7 @@ export class Commerce {
       const previous=await this.settings(tx);
       assert(previous.revision===body.expectedRevision,409,'CONFIG_CHANGED','As configurações mudaram. Atualize e tente novamente.');
       if(activeNowCredential)await this.service.nowSettings.assertCurrent(activeNowCredential,tx);
-      const updated={mpPayoutsEnabled:previous.mpPayoutsEnabled,nowPaymentsEnabled:previous.nowPaymentsEnabled,centralCollection:previous.centralCollection,centralAuthorizedAt:previous.centralAuthorizedAt||null,...next,revision:previous.revision+1,updatedAt:now()};
+      const updated={mpPayoutsEnabled:previous.mpPayoutsEnabled,nowPaymentsEnabled:previous.nowPaymentsEnabled,centralCollection:previous.centralCollection,nowCentralCollection:previous.nowCentralCollection,centralAuthorizedAt:previous.centralAuthorizedAt||null,...next,revision:previous.revision+1,updatedAt:now()};
       tx.set('settings','commerce',updated);
       this.service.audit(tx,user,'commerce.updated','commerce',{revision:updated.revision});
       return updated;
@@ -51,12 +59,16 @@ export class Commerce {
     const options=[];
     const central=config.centralCollection&&!platform;
     if(settings.paymentsEnabled&&this.service.env.PAYMENTS_ENABLED==='true'&&(platform||central||await this.store.get('privateSellers',sellerId))){
-      const methods=[config.mpCredit?'credit':'',config.mpDebit?'debit':'',config.mpPix?'pix':''].filter(Boolean);
-      options.push({id:'mercadopago',provider:'Mercado Pago',methods,...(central?{collectionMode:'central'}:{})});
+      const methods=embeddedMethods(config);
+      const custom=(platform||central)?await this.service.embedded.config():null;
+      if(custom?.enabled){
+        if(custom.configured&&methods.length)options.push({id:'mercadopago-embedded',provider:'Pagamento SAM CONECTA',methods,...(central?{collectionMode:'central'}:{})});
+      }else options.push({id:'mercadopago',provider:'Mercado Pago',methods,...(central?{collectionMode:'central'}:{})});
     }
-    if(central)return options; // Outros provedores conservam seus contratos.
-    const crypto=platform&&config.nowPaymentsEnabled&&(await this.service.nowSettings.current()).configured
-      ? [{id:'nowpayments',provider:'NOWPayments',methods:['crypto']}]:[];
+    const crypto=(platform||central&&config.nowCentralCollection)&&config.nowPaymentsEnabled&&(await this.service.nowSettings.current()).configured
+      ? [{id:'nowpayments-embedded',provider:'Criptomoedas · SAM CONECTA',methods:['crypto'],...(central?{collectionMode:'central'}:{})}]:[];
+    if(central)return [...options,...crypto]; // Stripe mantiene o contrato existente.
+
     if(!this.service.stripe.live()&&this.service.env.STRIPE_ALLOW_TEST_CHECKOUT!=='true')return [...options,...crypto];
     if(!platform&&!await this.store.get('privateStripeSellers',sellerId))return options;
     if(config.stripeCard&&this.service.stripe.configured('stripe-card'))options.push({id:'stripe-card',provider:'Stripe',methods:['credit','debit'],test:!this.service.stripe.live()});
@@ -106,7 +118,7 @@ export class Commerce {
     const plan=await this.store.get('promotionPlans',planId);
     assert(initial.promotionsEnabled&&plan?.enabled,409,'PROMOTION_DISABLED','Pacote indisponível.');
     this.service.checkoutAllowed(provider,settings,initial);
-    const gateway=await this.service.prepareCheckout(provider,{platform:true});
+    const gateway=await this.service.prepareCheckout(provider,{platform:true,config:initial});
     const orderId=id(),returnToken=id()+id();
     const order=await this.store.transaction(async tx=>{
       const again=await tx.get('orderKeys',orderKey);
@@ -119,6 +131,7 @@ export class Commerce {
       assert(buyer?.seller||user.isAdmin,403,'SELLER_REQUIRED','Ative seu perfil de vendedor.');
       assert(plan.revision===body.planRevision&&plan.priceCents===body.expectedTotalCents,409,'PRICE_CHANGED','O pacote mudou. Abra o checkout novamente.');
       this.service.checkoutAllowed(provider,currentSettings,config);
+      if(gateway.embedded&&!gateway.cryptoEmbedded)await this.service.embedded.assertCurrent(gateway,config,tx);
       if(gateway.nowCredentialId)await this.service.nowSettings.assertCurrent(gateway.nowCredentialId,tx);
       const newOrder={
         id:orderId,kind:'promotion',promotionBuyerId:user.uid,plan:{id:planId,title:plan.title,slots:plan.slots,days:plan.days},creditsUsed:0,
@@ -127,6 +140,7 @@ export class Commerce {
         paymentStatus:'awaiting_checkout',fulfillment:'new',client:clientName(body.client),returnTokenHash:hash(returnToken),
         paymentProvider:gateway.provider,paymentMethod:provider,collectorId:gateway.collectorId,liveMode:gateway.liveMode,useSplit:false,
         ...(gateway.nowCredentialId?{nowCredentialId:gateway.nowCredentialId}:{}),
+        ...(gateway.embedded?{embedded:true,...(gateway.cryptoEmbedded?{cryptoEmbedded:true}:{embeddedRevision:gateway.embeddedRevision})}:{}),
         createdAt:now(),updatedAt:now(),commissionCents:0,recognizedFeeCents:0,
       };
       tx.set('orders',orderId,newOrder);

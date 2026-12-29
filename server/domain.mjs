@@ -74,7 +74,7 @@ export function validWebhook({signature,requestId,dataId,secret}){
 }
 const receivedMethods=new Map([
   ['credit_card','credit'],['debit_card','debit'],['prepaid_card','prepaid'],['card','card'],
-  ['account_money','balance'],['bank_transfer','transfer'],['crypto','crypto'],
+  ['account_money','balance'],['bank_transfer','transfer'],['ticket','boleto'],['crypto','crypto'],
 ]);
 export function paymentTransition(order,payment){
   assert(String(payment.external_reference)===order.id,409,'PAYMENT_REFERENCE','Pagamento não corresponde ao pedido.');

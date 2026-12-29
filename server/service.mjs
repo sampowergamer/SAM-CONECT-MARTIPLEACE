@@ -7,6 +7,8 @@ import {NowPayments,nowPaymentsEvent} from './nowpayments.mjs';
 import {NowPaymentsSettings,environmentCredential} from './nowpayments-settings.mjs';
 import {MercadoPagoPayouts} from './mercadopago-payouts.mjs';
 import {PixTransfers} from './pix-transfers.mjs';
+import {MpEmbedded,mpFinancials} from './mp-embedded.mjs';
+import {CryptoEmbedded} from './crypto-embedded.mjs';
 
 export class Service {
   constructor(store,auth,env,provider,images,stripe,{nowPayments,makeNowPaymentsGateway,mpPayouts}={}){
@@ -18,8 +20,10 @@ export class Service {
     this.mpPayouts=mpPayouts||new MercadoPagoPayouts(env);
     this.commerce=new Commerce(this);
     this.pix=new PixTransfers(this,this.mpPayouts);
+    this.embedded=new MpEmbedded(this);
+    this.cryptoEmbedded=new CryptoEmbedded(this);
   }
-  async settings(){return {...defaults,...await this.store.get('settings','public')};}
+  async settings(store=this.store){return {...defaults,...await store.get('settings','public')};}
   async user(request,inviteCode){
     const bearer=request.headers.get('authorization')||'';assert(bearer.startsWith('Bearer '),401,'LOGIN_REQUIRED','Entre na sua conta.');
     let token;try{token=await this.auth.verifyIdToken(bearer.slice(7),true);}catch{throw new AppError(401,'INVALID_SESSION','Sua sessão expirou. Entre novamente.');}
@@ -112,23 +116,26 @@ export class Service {
     return hash(`${user.uid}:${namespace}${idem}`);
   }
   checkoutAllowed(method,settings,config){
-    if(method==='mercadopago')assert(settings.paymentsEnabled&&this.env.PAYMENTS_ENABLED==='true',409,'PAYMENTS_DISABLED','Os pagamentos pelo Mercado Pago estão desativados.');
-    else if(method==='nowpayments')assert(config.nowPaymentsEnabled,409,'PAYMENT_METHOD','O pagamento em criptomoedas está desativado.');
+    if(method==='mercadopago'||method==='mercadopago-embedded')assert(settings.paymentsEnabled&&this.env.PAYMENTS_ENABLED==='true',409,'PAYMENTS_DISABLED','Os pagamentos pelo Mercado Pago estão desativados.');
+    else if(['nowpayments','nowpayments-embedded'].includes(method))assert(config.nowPaymentsEnabled,409,'PAYMENT_METHOD','O pagamento em criptomoedas está desativado.');
     else assert((method==='stripe-card'&&config.stripeCard||method==='stripe-pix'&&config.stripePix)&&this.stripe.configured(method),409,'PAYMENT_METHOD','Este meio de pagamento está desativado.');
   }
-  async prepareCheckout(method,{sellerId='',platform=false,central=false}={}){
-    if(method==='mercadopago'){
+  async prepareCheckout(method,{sellerId='',platform=false,central=false,config}={}){
+    if(method==='mercadopago'||method==='mercadopago-embedded'){
+      if(method==='mercadopago-embedded')assert(platform||central,409,'EMBEDDED_SELLER','O checkout próprio exige recebimento da plataforma autorizado.');
       const credentials=await this.mp.credentials();
       if(central)assert(credentials.environment==='production'&&credentials.accessToken&&credentials.webhookSecret,409,'MP_CREDENTIALS','Credenciais de produção do Mercado Pago incompletas.');
       const account=sellerId&&!central?null:await this.mp.account(credentials.accessToken);
       const seller=account?{accessToken:credentials.accessToken,collectorId:String(account.id)}:await this.mp.sellerCredentials(sellerId,platform?sellerId:'');
-      return {...seller,provider:'mercadopago',liveMode:credentials.environment==='production',useSplit:!platform&&!central};
+      const gateway={...seller,provider:'mercadopago',liveMode:credentials.environment==='production',useSplit:!platform&&!central};
+      return method==='mercadopago-embedded'?this.embedded.prepare(gateway,config||await this.commerce.settings()):gateway;
     }
-    if(method==='nowpayments'){
-      assert(platform,409,'NOW_SELLER','Este vendedor recebe pelo Mercado Pago.');
+    if(['nowpayments','nowpayments-embedded'].includes(method)){
+      const direct=method==='nowpayments-embedded';
+      assert(platform||direct&&central&&config?.nowCentralCollection,409,'NOW_SELLER','Este vendedor recebe pelo Mercado Pago.');
       const connection=await this.nowSettings.current();
       assert(connection.configured,409,'NOW_SETUP','Cadastre as credenciais da NOWPayments em Integrações.');
-      return {provider:'nowpayments',collectorId:'nowpayments-platform',liveMode:true,useSplit:false,nowCredentialId:connection.credentialId};
+      return {provider:'nowpayments',collectorId:'nowpayments-platform',liveMode:true,useSplit:false,nowCredentialId:connection.credentialId,...(direct?{embedded:true,cryptoEmbedded:true,central}: {})};
     }
     assert(['stripe-card','stripe-pix'].includes(method),400,'PAYMENT_METHOD','Meio de pagamento inválido.');
     assert(this.stripe.live()||this.env.STRIPE_ALLOW_TEST_CHECKOUT==='true',409,'STRIPE_ENVIRONMENT','Use as credenciais de produção da Stripe para receber pagamentos.');
@@ -142,6 +149,7 @@ export class Service {
     return {provider:'stripe',configuration,collectorId,liveMode:this.stripe.live(),useSplit:!platform};
   }
   async startCheckout(order,gateway,returnToken){
+    if(gateway.embedded)return {id:order.id,embedded:true}; // Nenhuma cobrança antes do botão Pagar.
     try{
       let checkout;
       if(gateway.provider==='stripe')checkout=await this.stripe.checkout(order,gateway.configuration,returnToken);
@@ -181,9 +189,9 @@ export class Service {
       const seller=await this.store.get('profiles',product.sellerId);
       platform=!!seller?.email&&seller.email.toLowerCase()===this.env.ADMIN_EMAIL?.toLowerCase();
       central=commerce.centralCollection&&!platform;
-      assert(!central||method==='mercadopago',409,'CENTRAL_PROVIDER','Este anúncio recebe pela central Mercado Pago.');
+      assert(!central||(['mercadopago','mercadopago-embedded'].includes(method)||method==='nowpayments-embedded'&&commerce.nowCentralCollection),409,'CENTRAL_PROVIDER','Este anúncio recebe pela central Mercado Pago.');
       if(body.collectionMode!==undefined)assert(body.collectionMode===(central?'central':'standard'),409,'COLLECTOR_CHANGED','O recebedor mudou. Abra o checkout novamente.');
-      gateway=await this.prepareCheckout(method,{sellerId:product.sellerId,platform,central});
+      gateway=await this.prepareCheckout(method,{sellerId:product.sellerId,platform,central,config:commerce});
     }
     const orderId=id(),returnToken=id()+id();
     const result=await this.store.transaction(async tx=>{
@@ -198,6 +206,8 @@ export class Service {
         const commerce=await this.commerce.settings(tx);
         this.checkoutAllowed(method,settings,commerce);
         assert(central===(commerce.centralCollection&&!platform),409,'COLLECTOR_CHANGED','O recebedor mudou. Abra o checkout novamente.');
+        if(gateway.embedded&&!gateway.cryptoEmbedded)await this.embedded.assertCurrent(gateway,commerce,tx);
+        if(gateway.cryptoEmbedded&&central)assert(commerce.nowCentralCollection,409,'NOW_CENTRAL','Recebimento central em cripto desativado.');
         if(gateway.nowCredentialId)await this.nowSettings.assertCurrent(gateway.nowCredentialId,tx);
         assert(platform===(!!seller.email&&seller.email.toLowerCase()===this.env.ADMIN_EMAIL?.toLowerCase()),409,'COLLECTOR_CHANGED','O recebedor mudou. Abra o checkout novamente.');
         if(gateway.provider==='stripe'&&gateway.useSplit){
@@ -209,6 +219,7 @@ export class Service {
       const amounts=splitMoney(p.priceCents,settings.platformFeeBp,affiliateId?p.affiliateBp:0);
       const order={id:orderId,productId:p.id,productTitle:p.title,sellerId:p.sellerId,buyerId:user.uid,affiliateId,members:[...new Set([user.uid,p.sellerId,affiliateId].filter(Boolean))],totalCents:p.priceCents,...amounts,feeBp:settings.platformFeeBp,affiliateBp:affiliateId?p.affiliateBp:0,paymentStatus:p.saleMode==='manual'?'manual_review':'awaiting_checkout',saleMode:p.saleMode,fulfillment:'new',inventoryState:'reserved',configRevision:settings.revision,client:['android','android-adm'].includes(body.client)?body.client:'web',returnTokenHash:hash(returnToken),liveMode:gateway?.liveMode||false,collectorId:gateway?.collectorId||'',useSplit:gateway?.useSplit||false,...(gateway?{paymentProvider:gateway.provider,paymentMethod:method}:{}),createdAt:now(),updatedAt:now(),commissionCents:0,recognizedFeeCents:0};
       if(central){order.collectionMode="central";order.sellerPaidCents=0;order.fundsReleased=false;order.providerNetCents=0;}
+      if(gateway?.embedded){order.embedded=true;if(gateway.cryptoEmbedded)order.cryptoEmbedded=true;else order.embeddedRevision=gateway.embeddedRevision;}
       if(gateway?.nowCredentialId)order.nowCredentialId=gateway.nowCredentialId;
       tx.set('orders',orderId,order);tx.set('orderKeys',idemId,{orderId});tx.set('products',p.id,{...p,stock:p.stock-1});
       this.notice(tx,`new_${orderId}`,p.saleMode==='manual'?'Negociação precisa de atendimento':'Pedido criado',p.title,['admin',user.uid,p.sellerId],orderId);this.audit(tx,user,'order.created',orderId);return {id:orderId,newOrder:order};
@@ -222,7 +233,15 @@ export class Service {
       if(provider==='nowpayments'&&o.paymentId===String(payment.id)&&(
         o.paymentStatus==='refunded'||o.paymentStatus==='paid'&&!['approved','refunded'].includes(payment.status)
       ))return o;
+      if(o.cryptoEmbedded&&provider==='nowpayments')assert((!o.nowDirectPaymentId||o.nowDirectPaymentId===String(payment.id))&&(!o.paymentId||o.paymentId===String(payment.id)),409,'PAYMENT_REFERENCE','A cobrança em cripto não corresponde ao pedido.');
       let transition=paymentTransition(o,payment);
+      if(provider==='nowpayments'&&o.cryptoEmbedded){
+        const financial=payment.nowFinancial||null;
+        if(!transition&&String(payment.id)===o.paymentId&&Date.parse(payment.date_last_updated)>=Date.parse(o.paymentUpdatedAt)&&JSON.stringify(o.nowFinancial)!==JSON.stringify(financial)){
+          transition={paymentId:o.paymentId,paymentStatus:o.paymentStatus,paymentUpdatedAt:payment.date_last_updated,refundedCents:o.refundedCents||0,commissionCents:o.commissionCents,recognizedFeeCents:o.recognizedFeeCents,updatedAt:now()};
+        }
+        if(transition)Object.assign(transition,{nowDirectPaymentId:String(payment.id),nowFinancial:financial});
+      }
       if(o.collectionMode==='central'&&provider==='mercadopago'){
         const net=payment.transaction_details?.net_received_amount;
         const providerNetCents=typeof net==='number'&&Number.isFinite(net)&&net>=0?Math.round(net*100):0;
@@ -233,6 +252,13 @@ export class Service {
             refundedCents:o.refundedCents||0,commissionCents:o.commissionCents,recognizedFeeCents:o.recognizedFeeCents,updatedAt:now()};
         }
         if(transition)Object.assign(transition,{fundsReleased,providerNetCents});
+      }
+      if(provider==='mercadopago'&&!o.useSplit){
+        const financial=mpFinancials(o,payment);
+        if(!transition&&String(payment.id)===o.paymentId&&Date.parse(payment.date_last_updated||payment.date_created)>=Date.parse(o.paymentUpdatedAt)&&JSON.stringify(o.mpFinancial)!==JSON.stringify(financial)){
+          transition={paymentId:o.paymentId,paymentStatus:o.paymentStatus,paymentUpdatedAt:payment.date_last_updated||payment.date_created,refundedCents:o.refundedCents||0,commissionCents:o.commissionCents,recognizedFeeCents:o.recognizedFeeCents,updatedAt:now()};
+        }
+        if(transition)transition.mpFinancial=financial;
       }
       if(provider==='stripe'&&transition&&o.paymentId===transition.paymentId&&o.paymentStatus===transition.paymentStatus&&o.refundedCents===transition.refundedCents){
         const next={...o,paymentUpdatedAt:transition.paymentUpdatedAt,...(transition.receivedMethod?{receivedMethod:transition.receivedMethod}:{})};
@@ -253,12 +279,12 @@ export class Service {
       const next={...o,...transition,inventoryState,needsAttention:attention,...(provider==='stripe'?{stripeSessionId:payment.id}:{}),
         ...(provider==='nowpayments'?{cryptoReview:payment.providerReview===true}:{}),
       };tx.set('orders',o.id,next);
-      if(o.affiliateId)tx.set('commissions',o.id,{...ledger,orderId:o.id,affiliateId:o.affiliateId,productTitle:o.productTitle,earnedCents:transition.commissionCents,paidCents:ledger?.paidCents||0,paymentStatus:transition.paymentStatus,...(o.collectionMode==='central'?{centralCollection:true}:{}),updatedAt:now()});
+      if(o.affiliateId)tx.set('commissions',o.id,{...ledger,orderId:o.id,affiliateId:o.affiliateId,productTitle:o.productTitle,earnedCents:transition.commissionCents,paidCents:ledger?.paidCents||0,paymentStatus:transition.paymentStatus,...(o.collectionMode==='central'?{centralCollection:true}:{}),...(o.cryptoEmbedded?{cryptoCollection:true}:{}),updatedAt:now()});
       this.notice(tx,hash(`${o.id}:${transition.paymentId}:${transition.paymentUpdatedAt}:${transition.paymentStatus}`),'Pagamento atualizado',`${o.productTitle}: ${{paid:'pago',pending:'pendente',rejected:'recusado',cancelled:'cancelado',refunded:'estornado',partially_refunded:'estorno parcial',charged_back:'contestação',disputed:'em contestação'}[transition.paymentStatus]||transition.paymentStatus}.`,['admin',...o.members],o.id);
       return next;
     });
   }
-  safeOrder(order){const {returnTokenHash,nowCredentialId,...safe}=order;return safe;}
+  safeOrder(order,user){const {returnTokenHash,nowCredentialId,embeddedAttemptId,embeddedRevision,mpFinancial,providerNetCents,nowFinancial,nowSettlement,...safe}=order;return {...safe,...(user?.isOwner?{...(mpFinancial?{mpFinancial}:{}),...(nowFinancial?{nowFinancial}:{}),...(nowSettlement?{nowSettlement}:{}),...(providerNetCents!==undefined?{providerNetCents}:{})}:{})};}
   async orderToken(order){
     if(order.kind==='promotion'||order.collectionMode==='central'){
       const central=await this.mp.credentials(),account=await this.mp.account(central.accessToken);
@@ -276,19 +302,19 @@ export class Service {
     }
     if(o.paymentProvider==='nowpayments'){
       const gateway=await this.nowSettings.gateway(o.nowCredentialId);
-      const payment=await gateway.payment(o);
+      const payment=await gateway.payment(o,o.nowDirectPaymentId||o.paymentId);
       return payment?this.settle(o.id,payment,'nowpayments'):o;
     }
     const token=await this.orderToken(o);
     let result=o;
-    if(o.collectionMode==='central'&&o.paymentId){
+    if(!o.useSplit&&o.paymentId){
       const canonical=await this.mp.request('/v1/payments/'+encodeURIComponent(o.paymentId),token);
       result=await this.settle(o.id,canonical);
     }
     const payments=await this.mp.findPayments(o,token);
     for(const p of payments){
-      if(o.collectionMode==='central'&&o.paymentId&&String(p.id)===o.paymentId)continue;
-      const canonical=o.collectionMode==='central'?await this.mp.request('/v1/payments/'+encodeURIComponent(p.id),token):p;
+      if(!o.useSplit&&o.paymentId&&String(p.id)===o.paymentId)continue;
+      const canonical=!o.useSplit?await this.mp.request('/v1/payments/'+encodeURIComponent(p.id),token):p;
       result=await this.settle(o.id,canonical);
     }
     return result;
@@ -361,6 +387,16 @@ export class Service {
     if(path==='/webhooks/stripe'&&method==='POST')return this.stripeWebhook(request);
     if(path==='/webhooks/nowpayments'&&method==='POST')return this.nowPaymentsWebhook(request);
     if(path==='/checkout/redirect'&&method==='GET')return this.commerce.followCheckout(url.searchParams.get('token'));
+    const payPage=path.match(/^\/checkout\/sam\/([\w-]{24})(?:\/(pay|sync|cancel))?$/);
+    if(payPage){
+      const {order,buyer}=await this.embedded.authorize(request,payPage[1]);
+      const checkout=order.cryptoEmbedded?this.cryptoEmbedded:this.embedded;
+      if(method==='GET'&&!payPage[2])return checkout.read(order,buyer,true);
+      if(method==='POST'&&payPage[2]==='pay')return checkout.pay(order,buyer,body);
+      if(method==='POST'&&payPage[2]==='sync')return checkout.read(order,buyer,true);
+      if(method==='POST'&&payPage[2]==='cancel')return this.embedded.cancel(order,buyer);
+      throw new AppError(404,'NOT_FOUND','Operação não encontrada.');
+    }
     if(path==='/oauth/mercadopago/callback'&&method==='GET'){
       await this.mp.oauthFinish(url.searchParams.get('code'),url.searchParams.get('state'));return {redirect:`${this.env.APP_URL}/?connected=mercadopago#vendas`};
     }
@@ -422,11 +458,11 @@ export class Service {
     let m;
     if((m=path.match(/^\/products\/([\w-]+)$/))&&method==='PUT')return this.saveProduct(user,body,m[1]);
     if(path==='/orders'&&method==='POST')return this.createOrder(user,body,request.headers.get('idempotency-key'));
-    if(path==='/orders'&&method==='GET')return this.store.list('orders',[['members','array-contains',user.uid]],url.searchParams.get('cursor')||'').then(r=>({...r,items:r.items.map(o=>this.safeOrder(o))}));
-    if((m=path.match(/^\/orders\/([\w-]+)\/launch$/))&&method==='POST')return this.commerce.launchOrder(user,m[1]);
+    if(path==='/orders'&&method==='GET')return this.store.list('orders',[['members','array-contains',user.uid]],url.searchParams.get('cursor')||'').then(r=>({...r,items:r.items.map(o=>this.safeOrder(o,user))}));
+    if((m=path.match(/^\/orders\/([\w-]+)\/launch$/))&&method==='POST'){const order=await this.store.get('orders',key(m[1]));return order?.embedded?this.embedded.launch(user,order):this.commerce.launchOrder(user,m[1]);}
     if((m=path.match(/^\/orders\/([\w-]+)(\/sync)?$/))){
       const o=await this.store.get('orders',m[1]);assert(o&&(o.members.includes(user.uid)||user.isAdmin),404,'NOT_FOUND','Pedido não encontrado.');
-      if(method==='POST'&&m[2]){await this.limit(user.uid,'payment-sync',8);return this.safeOrder(await this.syncOrder(o.id));}if(method==='GET'&&!m[2])return this.safeOrder(o);
+      if(method==='POST'&&m[2]){await this.limit(user.uid,'payment-sync',8);return this.safeOrder(await this.syncOrder(o.id),user);}if(method==='GET'&&!m[2])return this.safeOrder(o,user);
     }
     if(path==='/commissions'&&method==='GET')return this.store.list('commissions',[['affiliateId','==',user.uid]],url.searchParams.get('cursor')||'');
     if(path==='/promotion-plans'&&method==='GET'){
@@ -440,7 +476,7 @@ export class Service {
     }
     if(path==='/promotion-orders'&&method==='GET'){
       const orders=await this.store.list('orders',[['promotionBuyerId','==',user.uid]],url.searchParams.get('cursor')||'');
-      return {...orders,items:orders.items.map(order=>this.safeOrder(order))};
+      return {...orders,items:orders.items.map(order=>this.safeOrder(order,user))};
     }
     if(path==='/promotion-orders'&&method==='POST')return this.commerce.purchasePlan(user,cfg,body,request.headers.get('idempotency-key'));
     if((m=path.match(/^\/products\/([\w-]+)\/promotion$/))&&method==='POST')return this.commerce.requestPromotion(user,cfg,m[1],body.purchaseId);
@@ -458,6 +494,9 @@ export class Service {
     }
     if(!path.startsWith('/admin/'))throw new AppError(404,'NOT_FOUND','Operação não encontrada.');
     requireAdmin(user);
+    if((m=path.match(/^\/admin\/crypto-settlement\/([\w-]+)$/))&&method==='PUT')return this.cryptoEmbedded.reconcile(user,m[1],body);
+    if(path==='/admin/embedded-checkout'&&method==='GET')return this.embedded.status(user);
+    if(path==='/admin/embedded-checkout'&&method==='PUT')return this.embedded.save(user,body);
     if(path==='/admin/commerce'&&method==='GET'){
       this.owner(user);
       return {config:await this.commerce.settings(),mpCheckout:{environmentEnabled:this.env.PAYMENTS_ENABLED==='true',panelEnabled:cfg.paymentsEnabled,configured:!!await this.store.get('privateIntegrations','mercadopago')},stripe:{card:this.stripe.configured('stripe-card'),pix:this.stripe.configured('stripe-pix'),live:this.stripe.live()},
@@ -489,11 +528,11 @@ export class Service {
     if(path==='/admin/integrations/nowpayments'&&method==='PUT')return this.nowSettings.save(user,body);
     if((m=path.match(/^\/admin\/integrations\/([\w-]+)\/test$/))&&method==='POST')return this.testIntegration(user,m[1]);
     if(path==='/admin/database'&&method==='PUT'){this.owner(user);throw new AppError(409,'MIGRATION_REQUIRED','A troca de banco exige adaptador, cópia, validação e plano de retorno. O banco atual foi preservado.');}
-    if(path==='/admin/seller-payouts'&&method==='GET'){this.owner(user);const result=await this.store.list('orders',[['collectionMode','==','central']],url.searchParams.get('cursor')||'');return {...result,items:result.items.map(o=>this.safeOrder(o))};}
+    if(path==='/admin/seller-payouts'&&method==='GET'){this.owner(user);const result=await this.store.list('orders',[['collectionMode','==','central']],url.searchParams.get('cursor')||'');return {...result,items:result.items.map(o=>this.safeOrder(o,user))};}
     const lists={'/admin/users':'profiles','/admin/products':'products','/admin/orders':'orders','/admin/news':'news','/admin/projects':'projects','/admin/project-requests':'projectRequests','/admin/commissions':'commissions','/admin/audit':'audit'};
     if(lists[path]&&method==='GET'){
       if(['/admin/audit','/admin/users','/admin/commissions'].includes(path))this.owner(user);
-      const r=await this.store.list(lists[path],[],url.searchParams.get('cursor')||'');return {...r,items:lists[path]==='orders'?r.items.map(o=>this.safeOrder(o)):r.items};
+      const r=await this.store.list(lists[path],[],url.searchParams.get('cursor')||'');return {...r,items:lists[path]==='orders'?r.items.map(o=>this.safeOrder(o,user)):r.items};
     }
     if((m=path.match(/^\/admin\/users\/([\w-]+)$/))&&method==='PUT'){
       this.owner(user);assert(m[1]!==user.uid,400,'OWNER_PROTECTED','A conta proprietária não pode ser desativada por este painel.');

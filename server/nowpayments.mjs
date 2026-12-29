@@ -1,7 +1,15 @@
 import {NowPaymentsSDK} from '@nowpaymentsio/nowpayments-sdk-nodejs';
 import {AppError,assert} from './domain.mjs';
 
+export const cryptoCode=value=>typeof value==='string'&&/^[a-z0-9]{2,30}$/.test(value)?value:'';
 const paymentId=value=>/^\d{1,22}$/.test(String(value??''))?String(value):'';
+function decimalString(value){
+  const n=Number(value);if(!Number.isFinite(n)||n<0)return '';
+  const str=String(n);if(!str.includes('e'))return str;
+  const [mantissa,exponent]=str.split('e'),parts=mantissa.split('.'),digits=parts.join(''),pos=parts[0].length+Number(exponent);
+  if(pos<=0)return '0.'+'0'.repeat(-pos)+digits;
+  return pos>=digits.length?digits+'0'.repeat(pos-digits.length):digits.slice(0,pos)+'.'+digits.slice(pos);
+}
 const rawStates=new Map([
   ['waiting','pending'],['confirming','pending'],['confirmed','pending'],['sending','pending'],
   ['partially_paid','pending'],['finished','approved'],['failed','rejected'],['expired','cancelled'],['refunded','refunded'],
@@ -37,6 +45,32 @@ export class NowPayments {
       throw new AppError(502,'NOW_CONNECTION','A NOWPayments não aceitou a consulta. Confira a chave e as moedas habilitadas.');
     }
   }
+  async currencies(){
+    try{
+      const merchant=await this.api().getMerchantCurrencies(), available=await this.api().getAvailableCurrencies();
+      const detail=new Map(available.map(c=>[c.code,c]));
+      return [...new Map(merchant.map(c=>[c.code,c])).values()].filter(c=>cryptoCode(c.code)&&detail.has(c.code)&&c.enable!==false)
+        .map(c=>{const d=detail.get(c.code);return {code:c.code,name:String(d.name||c.name||c.code).slice(0,100),network:String(d.network||c.network||c.code).slice(0,80),requiresMemo:d.extra_id_exists===true||c.extra_id_exists===true};}).sort((a,b)=>a.code.localeCompare(b.code));
+    }catch{throw new AppError(502,'NOW_CONNECTION','Não foi possível consultar as moedas habilitadas na NOWPayments.');}
+  }
+  async createEmbedded(order,currency){
+    let payment;
+    try{
+      payment=await this.api().createDirectPayment({
+        amount:order.totalCents/100,currency:'brl',payCurrency:currency,orderId:order.id,description:order.productTitle,
+        ipnCallbackUrl:new URL('/api/webhooks/nowpayments',this.env.APP_URL).href,
+        feePaidByUser:false,
+      });
+    }catch(error){
+      if(error.type==='validation'||error.type==='api'&&[400,401,403,422].includes(error.httpStatus))
+        throw new AppError(422,'NOW_DIRECT_REJECTED','A moeda ou o valor não foi aceito. Confira o mínimo e tente outra moeda.');
+      throw new AppError(502,'NOW_CONNECTION','Não foi possível confirmar a criação do pagamento em cripto.');
+    }
+    const id=paymentId(payment.payment_id);
+    assert(id&&payment.order_id===order.id&&payment.price_currency==='brl'&&Math.round(Number(payment.price_amount)*100)===order.totalCents&&payment.pay_currency===currency,
+      502,'NOW_PAYMENT','A cobrança retornada não corresponde ao pedido.');
+    return id;
+  }
   async checkout(order,returnToken){
     const returnUrl=new URL('/retorno.html',this.env.APP_URL);
     returnUrl.search=new URLSearchParams({order:order.id,token:returnToken});
@@ -65,26 +99,41 @@ export class NowPayments {
   verifyWebhookSignature(body,signature){return this.api().verifyWebhookSignature(body,signature);}
   async payment(order,id=order.paymentId,notifiedInvoice=''){
     if(!id)return null;
-    assert(paymentId(id)&&order.nowInvoiceId,409,'PAYMENT_REFERENCE','Fatura do pedido indisponível.');
+    assert(paymentId(id)&&(order.nowInvoiceId||order.cryptoEmbedded&&order.embeddedAttemptId&&cryptoCode(order.nowPayCurrency)),409,'PAYMENT_REFERENCE','Fatura do pedido indisponível.');
     let payment;
     try{payment=await this.api().getPaymentStatus(id);}
     catch{throw new AppError(502,'NOW_CONNECTION','Não foi possível consultar a NOWPayments. Tente novamente em instantes.');}
     assert(paymentId(payment.payment_id)===id&&payment.order_id===order.id,409,'PAYMENT_REFERENCE','O pagamento não corresponde ao pedido.');
     const invoice=paymentId(payment.invoice_id);
-    assert((!invoice||invoice===order.nowInvoiceId)&&(!notifiedInvoice||notifiedInvoice===order.nowInvoiceId),409,'PAYMENT_REFERENCE','A fatura não corresponde ao pedido.');
+    if(order.cryptoEmbedded){
+      assert(!invoice&&!notifiedInvoice&&(!order.nowDirectPaymentId||order.nowDirectPaymentId===id)&&(!order.paymentId||order.paymentId===id)&&payment.pay_currency===order.nowPayCurrency,
+        409,'PAYMENT_REFERENCE','A cobrança em cripto não corresponde ao pedido.');
+    }else assert((!invoice||invoice===order.nowInvoiceId)&&(!notifiedInvoice||notifiedInvoice===order.nowInvoiceId),409,'PAYMENT_REFERENCE','A fatura não corresponde ao pedido.');
     assert(payment.price_currency?.toLowerCase()==='brl'&&Math.round(Number(payment.price_amount)*100)===order.totalCents,409,'PAYMENT_AMOUNT','Valor ou moeda diferente do pedido.');
     const updated=payment.updated_at||payment.created_at;
     assert(Number.isFinite(Date.parse(updated)),409,'PAYMENT_DATE','Data de pagamento inválida.');
-    const state=rawStates.get(payment.payment_status);
+    let state=rawStates.get(payment.payment_status);
     assert(state,409,'PAYMENT_STATUS','Estado de pagamento desconhecido.');
     const amount=Number(payment.pay_amount),paid=Number(payment.actually_paid);
+    const expiredPartial=order.cryptoEmbedded&&['expired','failed'].includes(payment.payment_status)&&paid>0;
+    if(expiredPartial)state='pending';
     const short=state==='approved'&&(!(amount>0&&paid>=amount)||!(Number(payment.outcome_amount)>0));
+    const financial={outcomeAmount:Number(payment.outcome_amount)>0?decimalString(payment.outcome_amount):null,outcomeCurrency:cryptoCode(payment.outcome_currency)||null};
+    // O saldo retornado pode estar em cripto. Não inventar uma conversão ou tarifa em BRL.
+    const fee=payment.fee;
+    if(fee&&typeof fee==='object'&&!Array.isArray(fee)){
+      const currency=cryptoCode(fee.currency);
+      if(currency)financial.fee={currency,...Object.fromEntries(['depositFee','withdrawalFee','serviceFee','deposit_fee','withdrawal_fee','service_fee'].filter(k=>fee[k]!==null&&fee[k]!==undefined&&Number.isFinite(Number(fee[k]))&&Number(fee[k])>=0).map(k=>[k,decimalString(fee[k])]))};
+    }
+    const instructions=order.cryptoEmbedded&&!expiredPartial&&typeof payment.pay_address==='string'&&/^[!-~]{3,255}$/.test(payment.pay_address)&&(!order.nowRequiresMemo||!!payment.payin_extra_id)&&Number.isFinite(amount)&&amount>0
+      ?{address:payment.pay_address,amount:decimalString(payment.pay_amount),currency:payment.pay_currency,network:String(payment.network||order.nowPayNetwork||payment.pay_currency).slice(0,80),memo:typeof payment.payin_extra_id==='string'?payment.payin_extra_id.slice(0,200):'',expiresAt:payment.expiration_estimate_date||payment.valid_until||null,actuallyPaid:Number.isFinite(paid)&&paid>0?decimalString(payment.actually_paid):'0'}:null;
     return {
       id,external_reference:order.id,currency_id:'BRL',transaction_amount:order.totalCents/100,
       collector_id:order.collectorId,live_mode:true,payment_type_id:'crypto',
       status:short?'pending':state,date_last_updated:updated,
       transaction_amount_refunded:state==='refunded'?order.totalCents/100:0,
-      providerReview:short||payment.payment_status==='partially_paid',
+      providerReview:short||expiredPartial||payment.payment_status==='partially_paid',
+      ...(order.cryptoEmbedded?{nowInstructions:instructions,nowFinancial:financial}:{}),
     };
   }
 }

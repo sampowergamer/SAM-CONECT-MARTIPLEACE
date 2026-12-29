@@ -11,7 +11,7 @@ export function createHandler({env=process.env,service:provided}={}){
       const configured=!!(publicConfig.apiKey&&publicConfig.authDomain&&publicConfig.projectId&&publicConfig.appId&&(env.FIREBASE_SERVICE_ACCOUNT_JSON||env.GOOGLE_APPLICATION_CREDENTIALS)&&env.ADMIN_EMAIL&&env.APP_URL);
       if(path==='/bootstrap'&&request.method==='GET'){
         let settings=defaults,commerce={};if(configured||provided){const services=provided?null:firebaseServices(env),service=provided||new Service(new FirestoreStore(services.db),services.auth,env);settings=await service.settings();commerce=service.commerce.flags(await service.commerce.settings());}
-        return new Response(JSON.stringify({configured:configured||!!provided,firebase:publicConfig,settings,commerce,version:'0.1.8'}),{headers});
+        return new Response(JSON.stringify({configured:configured||!!provided,firebase:publicConfig,settings,commerce,version:'0.2.0'}),{headers});
       }
       assert(configured||provided,503,'SETUP_REQUIRED','Configure o Firebase e as variáveis do servidor para iniciar a plataforma.');
       if(!['GET','HEAD'].includes(request.method)&&!path.startsWith('/webhooks/')){
