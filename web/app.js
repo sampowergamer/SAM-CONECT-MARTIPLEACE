@@ -845,7 +845,7 @@ async function boot(){
     if(sharedProduct&&['','#explorar'].includes(location.hash)&&/^[\w-]{1,128}$/.test(sharedProduct)){
       history.replaceState(history.state,'',`#${productRoute(sharedProduct)}`);
     }
-    const result=await api('/bootstrap',{anonymous:true});state.configured=result.configured;state.cfg=result.settings;state.commerce=result.commerce||{};state.version=result.version||'0.3.1';
+    const result=await api('/bootstrap',{anonymous:true});state.configured=result.configured;state.cfg=result.settings;state.commerce=result.commerce||{};state.version=result.version||'0.3.2';
     if(state.configured){state.auth=getAuth(initializeApp(result.firebase));state.auth.languageCode='pt-BR';onAuthStateChanged(state.auth,async user=>{
       try{if(user){await loadMe();if(state.user.isAdmin&&!sessionStorage.getItem('sam.mode'))state.mode='admin';modal.close();if(state.signingUp&&!state.user.completed)location.hash='perfil';else if(admin()&&(adminApp()||(!location.hash||location.hash==='#explorar')))location.hash='central';state.signingUp=false;await route();await poll();const returned=state.pendingNativeOrder||new URLSearchParams(location.search).get('order');if(returned&&!state.openedReturnOrder){state.openedReturnOrder=true;state.pendingNativeOrder='';await orderDialog(returned);}if(isNative())window.SamNative.webReady();}
         else{state.user=null;state.mode='user';state.notifications=[];state.notificationInitialized=false;await route();if(isNative())window.SamNative.webReady();}}

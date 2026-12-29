@@ -2,6 +2,22 @@ import {NowPaymentsSDK,normalizeCurrencies} from '@nowpaymentsio/nowpayments-sdk
 import {AppError,assert} from './domain.mjs';
 
 export const cryptoCode=value=>typeof value==='string'&&/^[a-z0-9]{2,30}$/.test(value)?value:'';
+// O endpoint real do comerciante pode retornar selectedCurrencies em vez de
+// currencies (observado em consulta autenticada). O normalizador do SDK 0.3.0
+// só reconhece currencies e arrays. Leia a resposta bruta e normalize a lista.
+function providerCurrencyList(response,fields){
+  const rows=Array.isArray(response)?response:fields.map(field=>response?.[field]).find(Array.isArray);
+  if(!Array.isArray(rows))throw new Error('Formato de lista de moedas não reconhecido');
+  return normalizeCurrencies(rows.map(row=>{
+    if(typeof row==='string')return row.trim();
+    if(!row||typeof row!=='object')return null;
+    // Respeite explicitamente a desativação, inclusive o campo enabled.
+    const disabled=[row.enable,row.enabled].some(v=>v===false||v===0||v==='false'||v==='0');
+    return {...row,code:typeof row.code==='string'?row.code.trim():row.code,
+      ...(disabled?{enable:false}:row.enable==null&&row.enabled===true?{enable:true}:{})};
+  }));
+}
+
 const paymentId=value=>/^\d{1,22}$/.test(String(value??''))?String(value):'';
 function decimalString(value){
   const n=Number(value);if(!Number.isFinite(n)||n<0)return '';
@@ -45,14 +61,14 @@ export class NowPayments {
   async currencies(){
     const api=this.api();
     let merchant;
-    try{merchant=await api.getMerchantCurrencies();}
+    try{merchant=providerCurrencyList(await api.raw.getMerchantCoins(),['selectedCurrencies','currencies']);}
     catch{throw new AppError(502,'NOW_MERCHANT_COINS','Não foi possível consultar as moedas da conta NOWPayments. Confira a API Key, a conexão e eventuais restrições do provedor.');}
     const selected=new Map(merchant.filter(c=>cryptoCode(c.code)&&c.enable!==false).map(c=>[c.code,c]));
-    assert(selected.size,409,'NOW_CURRENCIES','A API Key cadastrada não retornou moedas habilitadas. Confira se ela pertence à mesma conta das configurações Coins.');
+    assert(selected.size,409,'NOW_CURRENCIES','A NOWPayments retornou uma lista vazia de moedas selecionadas para esta chave. Confira as moedas salvas em Coins.');
     // O SDK exclui inclusive registros cujo campo enable não foi informado.
     // Consulte sem esse filtro e descarte somente a desativação explícita.
     let full=[],detailFailed=false;
-    try{full=await api.getAvailableCurrencies({onlyEnabled:false});}catch{detailFailed=true;}
+    try{full=providerCurrencyList(await api.raw.getFullCurrencies(),['currencies','availableCurrencies','data']);}catch{detailFailed=true;}
     const detail=new Map(full.filter(c=>cryptoCode(c.code)).map(c=>[c.code,c]));
     const missing=[...selected.keys()].filter(c=>!detail.has(c));
     let eligible=new Set(),fallbackFailed=false;
@@ -60,7 +76,7 @@ export class NowPayments {
       try{
         // /currencies devolve as moedas de pagamento disponíveis para a
         // configuração de carteiras desta conta (não cria cobranças).
-        eligible=new Set(normalizeCurrencies(await api.raw.getCurrencies()).filter(c=>cryptoCode(c.code)&&c.enable!==false).map(c=>c.code));
+        eligible=new Set(providerCurrencyList(await api.raw.getCurrencies(),['currencies','availableCurrencies','data']).filter(c=>cryptoCode(c.code)&&c.enable!==false).map(c=>c.code));
       }catch{fallbackFailed=true;}
     }
     const coins=[...selected].filter(([code])=>detail.has(code)?detail.get(code).enable!==false:eligible.has(code))

@@ -1,6 +1,6 @@
 {
   "name": "sam-conecta",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "type": "module",
   "description": "Marketplace e central de administra\u00e7\u00e3o compartilhada com Firebase e Mercado Pago",
