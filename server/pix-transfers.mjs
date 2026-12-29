@@ -1,6 +1,7 @@
 import {AppError,assert,hash,id,integer,key,now,readProviderEvent,ready,seal,text,unseal} from './domain.mjs';
 
 const sources=new Map([
+  ['bonus',{table:'teamBonuses',recipient:'recipientId'}],
   ['invite',{table:'invitationRewards',recipient:'inviterId'}],
   ['commission',{table:'commissions',recipient:'affiliateId'}],
   ['seller',{table:'orders',recipient:'sellerId'}],
@@ -12,6 +13,7 @@ function available(kind,source,order){
   if(kind==='seller')return centralReady(source)?Math.max(0,source.sellerCents-(source.sellerPaidCents||0)):0;
   if(source.centralCollection&&!centralReady(order))return 0;
   if(source.cryptoCollection&&!source.centralCollection&&!cryptoReady(order))return 0;
+  if(kind==='bonus')return ['approved','paid'].includes(source.state)?Math.max(0,source.amountCents-(source.paidCents||0)):0;
   if(kind==='invite')return source.state==='approved'?source.amountCents:0;
   if(source.paymentStatus&&!['paid','partially_refunded'].includes(source.paymentStatus))return 0;
   return Math.max(0,source.earnedCents-(source.paidCents||0));
@@ -193,6 +195,7 @@ export class PixTransfers {
       const updatedSource={...source,updatedAt:now()};
       if(!busyStates.has(status.state)&&source.pendingPixId===id)updatedSource.pendingPixId='';
       if(current.kind==='seller'&&difference)updatedSource.sellerPaidCents=(source.sellerPaidCents||0)+difference;
+      if(current.kind==='bonus'&&difference){updatedSource.paidCents=(source.paidCents||0)+difference;updatedSource.state=updatedSource.paidCents>=source.amountCents?'paid':'approved';}
       if(current.kind==='commission'&&difference)updatedSource.paidCents=(source.paidCents||0)+difference;
       if(current.kind==='invite'&&difference>0&&source.state==='approved'){
         Object.assign(updatedSource,{state:'paid',pixPaidId:id,paidAt:now(),paymentReference:status.transactionId});

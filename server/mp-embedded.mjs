@@ -1,3 +1,4 @@
+import {hydrateProfile} from './market-operations.mjs';
 import {randomUUID} from 'node:crypto';
 import {AppError,assert,boolean,hash,id,integer,key,now,ready,text} from './domain.mjs';
 
@@ -157,7 +158,7 @@ export class MpEmbedded {
     assert(session?.orderId===orderId&&session.expiresAt>Date.now(),401,'PAYMENT_SESSION','Sessão de pagamento expirada. Reabra em Meus pedidos.');
     const [order,buyer]=await Promise.all([this.store.get('orders',key(orderId)),this.store.get('profiles',session.buyerId)]);
     assert(order?.embedded===true&&order.buyerId===session.buyerId&&buyer?.status==='active',404,'NOT_FOUND','Pedido indisponível.');
-    return {order,buyer};
+    return {order,buyer:await hydrateProfile(this.store,buyer,this.service.env)};
   }
   async view(order,payment=null,buyer=null){
     const c=await this.config(),cfg=await this.service.commerce.settings();

@@ -1,3 +1,4 @@
+import {specDisplay} from './operations.js';
 import {area, button, check, empty, esc, field, icon, money, pct} from './ui.js';
 
 export const productPhotos = product => product.images?.length ? product.images : product.image ? [product.image] : [];
@@ -67,7 +68,7 @@ export function storefrontResults(products, options) {
           <span class="store-card-category">${esc(product.category)}</span>
           <h3>${esc(product.title)}</h3>
           <strong class="store-card-price">${money(product.priceCents)}</strong>
-          ${affiliatesEnabled && product.affiliateBp > 0 ? `<small class="store-card-note">${icon('users')}${pct(product.affiliateBp)} de comissão</small>` : ''}
+          ${affiliatesEnabled && (product.affiliateBp > 0||product.teamRequested&&product.teamBp>0) ? `<small class="store-card-note">${icon('users')}${product.affiliateBp?pct(product.affiliateBp)+' de comissão':'Equipe de vendas'}</small>` : ''}
         </div>
       </a>
     </article>`).join('')}</div>`;
@@ -115,7 +116,7 @@ export function storefrontHome(products, {categories, filters, affiliatesEnabled
 export function storefrontProduct(product, affiliatesEnabled) {
   const photos = productPhotos(product);
   const manual = product.saleMode === 'manual';
-  const hasCommission = affiliatesEnabled && product.affiliateBp > 0;
+  const hasCommission = affiliatesEnabled && (product.affiliateBp > 0||product.teamRequested&&product.teamBp>0);
   return `<a class="store-back" href="#explorar">${icon('chevron-left')}Voltar à vitrine</a>
     <article class="store-product">
       <section class="store-product-gallery" aria-label="Fotos do anúncio">
@@ -134,10 +135,10 @@ export function storefrontProduct(product, affiliatesEnabled) {
           <span>${icon('wallet')}${manual ? 'Negociação com atendimento' : 'Pagamento online'}</span>
           <span>${icon('package')}${product.stock ? `${Number(product.stock)} em estoque` : 'Sem estoque'}</span>
         </div>
-        <div class="store-product-description"><h2>Sobre o anúncio</h2><p>${esc(product.description)}</p></div>
+        <div class="store-product-description"><h2>Sobre o anúncio</h2><p>${esc(product.description)}</p></div>${specDisplay(product.specifications)}
         <div class="store-purchase">
           <button class="button" type="button" data-action="buy" data-id="${esc(product.id)}" ${product.stock ? '' : 'disabled'}>${icon('bag')}${product.stock ? manual ? 'Tenho interesse' : 'Comprar' : 'Indisponível'}</button>
-          ${hasCommission ? `<button class="button secondary" type="button" data-action="affiliate-link" data-id="${esc(product.id)}">${icon('users')}Obter link de indicação</button><small>${pct(product.affiliateBp)} por venda confirmada</small>` : ''}
+          ${hasCommission ? `<button class="button secondary" type="button" data-action="affiliate-link" data-id="${esc(product.id)}">${icon('users')}Afiliar-se e divulgar</button><small>${product.affiliateBp?pct(product.affiliateBp)+' para afiliados':'Equipe aprovada'}${product.teamBp?' · equipe: '+pct(product.teamBp):''} por venda confirmada</small>` : ''}
           ${product.listingUrl?`<button class="button secondary" type="button" data-action="listing-link" data-id="${esc(product.id)}">${icon('external')}Link do anunciante</button>`:''}
         </div>
       </div>
@@ -145,7 +146,7 @@ export function storefrontProduct(product, affiliatesEnabled) {
 }
 
 export function storefrontProfile(user, settings, initials) {
-  const termsPublished = Boolean(settings.termsText && settings.privacyText);
+  const termsPublished = Boolean(settings.termsText && settings.privacyText),a=user.addressDetails||{};
   return `<header class="store-profile-header">
     <span class="store-avatar" aria-hidden="true">${esc(initials)}</span>
     <div><h1>Meu perfil</h1><p>${user.fullName ? esc(user.fullName) : 'Gerencie seu cadastro e suas preferências.'}</p>
@@ -160,7 +161,14 @@ export function storefrontProfile(user, settings, initials) {
         ${field('CPF ou CNPJ','documentNumber',user.documentNumber,'text','required maxlength="22" autocomplete="off"')}
         ${field('Telefone com DDD','phone',user.phone,'tel','required autocomplete="tel"')}
         ${field('E-mail da conta','email',user.email,'email','disabled')}
-        <div class="wide">${area('Endereço completo','address',user.address,'required maxlength="500" autocomplete="street-address"')}</div>
+        <div class="wide"><p class="strip info">Importante: mantenha CPF/CNPJ, telefone e endereço atualizados para comprar, vender e receber. Confirme seus dados a cada ${settings.profileRefreshDays||180} dias.</p>${!a.street&&user.address?'<small>Endereço anterior: '+esc(user.address)+'</small>':''}</div>
+        ${field('CEP','cep',a.cep,'text','required maxlength="9" autocomplete="postal-code"')}
+        ${field('Rua','street',a.street,'text','required maxlength="120" autocomplete="address-line1"')}
+        ${field('Número','number',a.number,'text','required maxlength="20"')}
+        ${field('Complemento (opcional)','complement',a.complement,'text','maxlength="100"')}
+        ${field('Bairro','district',a.district,'text','required maxlength="80"')}
+        ${field('Cidade','city',a.city,'text','required maxlength="80" autocomplete="address-level2"')}
+        ${field('UF','uf',a.uf,'text','required maxlength="2" autocomplete="address-level1"')}
       </div>
     </section>
     <section class="panel" aria-labelledby="profile-interests-title">
@@ -169,7 +177,7 @@ export function storefrontProfile(user, settings, initials) {
       ${check('Quero indicar produtos e receber comissões','affiliate',user.affiliate)}
     </section>
     <section class="panel" aria-labelledby="profile-terms-title">
-      <h2 id="profile-terms-title">Termos e privacidade</h2>
+      <h2 id="profile-terms-title">Termos e privacidade</h2><p><a href="#privacidade">Identificação da empresa e exercício de direitos</a></p>${check('Contribuir com estatísticas de uso por categoria (opcional)','analyticsConsent',user.analyticsConsent)}
       <details><summary>Termos de uso · ${esc(settings.termsVersion)}</summary><div class="terms">${esc(settings.termsText || 'A administração ainda precisa publicar os termos.')}</div></details>
       <details><summary>Política de privacidade</summary><div class="terms">${esc(settings.privacyText || 'A administração ainda precisa publicar a política de privacidade.')}</div></details>
       ${check('Li e aceito os termos de uso e a política de privacidade desta versão.','acceptTerms',false)}

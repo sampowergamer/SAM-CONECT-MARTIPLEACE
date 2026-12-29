@@ -22,11 +22,11 @@ export async function readProviderEvent(request){
 }
 export function https(v){if(!v)return '';let u;try{u=new URL(v);}catch{}assert(u?.protocol==='https:'&&!u.username&&!u.password,400,'INVALID_URL','Use uma URL HTTPS válida.');return u.href;}
 export function image(v){if(!v)return '';assert(typeof v==='string'&&v.length<=360000,400,'IMAGE_SIZE','Imagem muito grande. Use até 250 KB.');if(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)||/^\/api\/images\/[A-Za-z0-9_-]+$/.test(v))return v;return https(v);}
-export const defaults={brand:'SAM CONECTA',revision:0,maintenance:false,marketplaceEnabled:true,affiliatesEnabled:true,projectsEnabled:false,paymentsEnabled:false,platformFeeBp:0,categories:['Casa e decoração','Beleza e cuidados','Tecnologia','Veículos','Imóveis','Serviços','Outros'],termsVersion:'rascunho-1',termsText:'',privacyText:'',updatedAt:null};
+export const defaults={brand:'SAM CONECTA',revision:0,maintenance:false,marketplaceEnabled:true,affiliatesEnabled:true,projectsEnabled:false,paymentsEnabled:false,platformFeeBp:0,categories:['Casa e decoração','Beleza e cuidados','Tecnologia','Veículos','Imóveis','Serviços','Outros'],termsVersion:'rascunho-1',termsText:'',privacyText:'',categoryRules:[],requireFreshProfile:true,profileRefreshDays:180,analyticsEnabled:false,business:null,updatedAt:null};
 export function settingsInput(data,current){
   const next={...current,brand:text(data.brand,2,70),maintenance:boolean(data.maintenance),marketplaceEnabled:boolean(data.marketplaceEnabled),affiliatesEnabled:boolean(data.affiliatesEnabled),projectsEnabled:boolean(data.projectsEnabled),paymentsEnabled:boolean(data.paymentsEnabled),platformFeeBp:integer(data.platformFeeBp,0,10000),termsVersion:text(data.termsVersion,1,80),termsText:text(data.termsText,0,30000),privacyText:text(data.privacyText,0,30000)};
   assert(Array.isArray(data.categories)&&data.categories.length>0&&data.categories.length<=40,400,'CATEGORIES','Defina de 1 a 40 categorias.');
-  next.categories=[...new Set(data.categories.map(v=>text(v,1,60)))];return next;
+  next.categories=[...new Set(data.categories.map(v=>text(v,1,60)))];next.categoryRules=(current.categoryRules||[]).filter(r=>next.categories.includes(r.category));for(const r of next.categoryRules){splitMoney(100,next.platformFeeBp,r.affiliateBp);splitMoney(100,next.platformFeeBp,r.teamBp);}return next;
 }
 export function profileInput(data,settings){
   const documentNumber=text(data.documentNumber,11,22).replace(/[^A-Za-z0-9]/g,'').toUpperCase();
@@ -53,7 +53,7 @@ export function splitMoney(total,feeBp,affiliateBp){
 export function requireOwner(user){assert(user?.isOwner,403,'OWNER_ONLY','Apenas o proprietário pode alterar esta configuração.');}
 export function requireAdmin(user){assert(user?.isAdmin,403,'ADMIN_ONLY','Acesso exclusivo da administração.');}
 export function operate(user,settings){assert(user?.status==='active',403,'SUSPENDED','Conta desativada.');assert(!settings.maintenance||user.isAdmin,503,'MAINTENANCE','Plataforma em manutenção. Tente novamente mais tarde.');}
-export function ready(user,settings){operate(user,settings);assert(user.completed&&user.consent?.version===settings.termsVersion,409,'PROFILE_REQUIRED','Complete o cadastro e aceite os termos atuais no seu perfil.');}
+export function ready(user,settings){operate(user,settings);assert(user.completed&&user.consent?.version===settings.termsVersion,409,'PROFILE_REQUIRED','Complete o cadastro e aceite os termos atuais no seu perfil.');const stamp=Date.parse(user.profileConfirmedAt||user.consent?.acceptedAt||'');assert(!settings.requireFreshProfile||(Number.isFinite(stamp)&&Date.now()-stamp<(settings.profileRefreshDays||180)*86400000),409,'PROFILE_REQUIRED','Confirme e atualize seus dados cadastrais no perfil.');}
 export function seal(data,key64){
   const master=Buffer.from(key64||'','base64');assert(master.length===32,503,'ENCRYPTION_KEY','Configure TOKEN_ENCRYPTION_KEY no servidor.');
   const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',master,iv),value=Buffer.concat([cipher.update(JSON.stringify(data),'utf8'),cipher.final()]);

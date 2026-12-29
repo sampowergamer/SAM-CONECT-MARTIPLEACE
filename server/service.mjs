@@ -1,3 +1,4 @@
+import {MarketOps,rulesFor,specificationInput,referralRate,hydrateProfile,structuredProfile} from './market-operations.mjs';
 import {AppError,assert,now,id,hash,key,text,integer,image,https,defaults,settingsInput,profileInput,productInput,splitMoney,requireOwner,requireAdmin,operate,ready,seal,unseal,validWebhook,paymentTransition,providerRegistry,challenge,readProviderEvent} from './domain.mjs';
 import {MercadoPago} from './mercadopago.mjs';
 import {FirebaseImages} from './images.mjs';
@@ -21,7 +22,7 @@ export class Service {
     this.commerce=new Commerce(this);
     this.pix=new PixTransfers(this,this.mpPayouts);
     this.embedded=new MpEmbedded(this);
-    this.cryptoEmbedded=new CryptoEmbedded(this);
+    this.cryptoEmbedded=new CryptoEmbedded(this);this.ops=new MarketOps(this);
   }
   async settings(store=this.store){return {...defaults,...await store.get('settings','public')};}
   async user(request,inviteCode){
@@ -41,7 +42,7 @@ export class Service {
     await this.store.transaction(async tx=>{const r=await tx.get('rates',rid);assert((r?.count||0)<maximum,429,'RATE_LIMIT','Muitas tentativas. Aguarde um pouco e tente novamente.');tx.set('rates',rid,{count:(r?.count||0)+1,expiresAt:Date.now()+windowMs*2});});
   }
   owner(user,recent=false){requireOwner(user);if(recent)assert(Date.now()/1000-user.authTime<900,401,'REAUTHENTICATE','Entre novamente na conta para alterar credenciais.');}
-  publicProduct(p){const {sellerId,title,description,category,priceCents,affiliateBp,image,images,saleMode,stock,status,listingUrl,createdAt,updatedAt}=p;return {id:p.id,sellerId,title,description,category,priceCents,affiliateBp,image,images,saleMode,stock,status,listingUrl,createdAt,updatedAt};}
+  publicProduct(p){const {sellerId,title,description,category,priceCents,affiliateBp,teamBp,teamRequested,specifications,image,images,saleMode,stock,status,listingUrl,createdAt,updatedAt}=p;return {id:p.id,sellerId,title,description,category,priceCents,affiliateBp,teamBp,teamRequested,specifications,image,images,saleMode,stock,status,listingUrl,createdAt,updatedAt};}
   async saveSettings(user,body){
     this.owner(user);const result=await this.store.transaction(async tx=>{
       const old={...defaults,...await tx.get('settings','public')};assert(body.expectedRevision===old.revision,409,'CONFIG_CHANGED','As configurações mudaram. Atualize a página e tente novamente.');
@@ -93,7 +94,7 @@ export class Service {
   }
   async saveProduct(user,body,productId=''){
     const cfg=await this.settings();ready(user,cfg);assert(cfg.marketplaceEnabled,409,'MARKETPLACE_DISABLED','O catálogo está desativado.');assert(user.seller||user.isAdmin,403,'SELLER_REQUIRED','Ative a opção de vendedor no seu perfil.');
-    const data=productInput(body,cfg);
+    const data=productInput(body,cfg),schema=rulesFor(cfg,data.category).schema;if(body.specifications!==undefined)data.specifications=specificationInput(body.specifications,schema);else if(!productId&&['vehicle','realEstate','electronics'].includes(schema))throw new AppError(400,'SPECIFICATIONS','Preencha a ficha técnica da categoria.');
     if(productId){
       const existing=await this.store.get('products',key(productId));
       assert(existing,404,'NOT_FOUND','Produto não encontrado.');
@@ -107,8 +108,8 @@ export class Service {
         ? old?.affiliateRequested ?? Boolean(old?.affiliateBp)
         : data.affiliateRequested;
       const affiliateBp=affiliateRequested ? old?.affiliateBp||0 : 0;
-      splitMoney(data.priceCents,cfg.platformFeeBp,affiliateBp);
-      const result={...old,...data,affiliateRequested,affiliateBp,sellerId:old?.sellerId||user.uid,status:user.isAdmin?(old?.status||'published'):'pending',createdAt:old?.createdAt||now(),updatedAt:now()};tx.set('products',pid,result);this.audit(tx,user,'product.saved',pid);
+      const teamRequested=body.teamRequested===undefined?old?.teamRequested===true:body.teamRequested===true;const teamBp=teamRequested?old?.teamBp||0:0;splitMoney(data.priceCents,cfg.platformFeeBp,affiliateBp);splitMoney(data.priceCents,cfg.platformFeeBp,teamBp);
+      const result={...old,...data,affiliateRequested,affiliateBp,teamRequested,teamBp,sellerId:old?.sellerId||user.uid,status:user.isAdmin?(old?.status||'published'):'pending',createdAt:old?.createdAt||now(),updatedAt:now()};tx.set('products',pid,result);this.audit(tx,user,'product.saved',pid);
       this.notice(tx,id(),'Produto atualizado',data.title,['admin',user.uid]);});return {id:pid};
   }
   orderKey(user,idem,namespace=''){
@@ -215,9 +216,15 @@ export class Service {
           assert(current?.accountId===gateway.collectorId,409,'COLLECTOR_CHANGED','O recebedor mudou. Abra o checkout novamente.');
         }
       }
-      let affiliateId='';if(body.affiliateId&&settings.affiliatesEnabled&&p.affiliateBp>0){key(body.affiliateId);const aff=await tx.get('profiles',body.affiliateId);assert(aff?.affiliate&&aff.status==='active'&&aff.completed,400,'AFFILIATE_INVALID','Indicação indisponível.');assert(![user.uid,p.sellerId].includes(body.affiliateId),400,'SELF_REFERRAL','A indicação deve ser de outra pessoa.');affiliateId=body.affiliateId;}
-      const amounts=splitMoney(p.priceCents,settings.platformFeeBp,affiliateId?p.affiliateBp:0);
-      const order={id:orderId,productId:p.id,productTitle:p.title,sellerId:p.sellerId,buyerId:user.uid,affiliateId,members:[...new Set([user.uid,p.sellerId,affiliateId].filter(Boolean))],totalCents:p.priceCents,...amounts,feeBp:settings.platformFeeBp,affiliateBp:affiliateId?p.affiliateBp:0,paymentStatus:p.saleMode==='manual'?'manual_review':'awaiting_checkout',saleMode:p.saleMode,fulfillment:'new',inventoryState:'reserved',configRevision:settings.revision,client:['android','android-adm'].includes(body.client)?body.client:'web',returnTokenHash:hash(returnToken),liveMode:gateway?.liveMode||false,collectorId:gateway?.collectorId||'',useSplit:gateway?.useSplit||false,...(gateway?{paymentProvider:gateway.provider,paymentMethod:method}:{}),createdAt:now(),updatedAt:now(),commissionCents:0,recognizedFeeCents:0};
+      let affiliateId='',referralRole='',referralBp=0;
+      if(body.affiliateId&&settings.affiliatesEnabled&&(p.affiliateBp>0||p.teamRequested&&p.teamBp>0)){
+        key(body.affiliateId);const aff=await tx.get('profiles',body.affiliateId),rate=referralRate(p,aff);
+        assert(aff?.status==='active'&&aff.completed&&rate.bp>0,400,'AFFILIATE_INVALID','Indicação indisponível.');if(rate.role==='team')ready(aff,settings);
+        assert(![user.uid,p.sellerId].includes(body.affiliateId),400,'SELF_REFERRAL','A indicação deve ser de outra pessoa.');
+        affiliateId=body.affiliateId;referralRole=rate.role;referralBp=rate.bp;
+      }
+      const amounts=splitMoney(p.priceCents,settings.platformFeeBp,referralBp);
+      const order={id:orderId,productId:p.id,productTitle:p.title,sellerId:p.sellerId,buyerId:user.uid,affiliateId,members:[...new Set([user.uid,p.sellerId,affiliateId].filter(Boolean))],totalCents:p.priceCents,...amounts,feeBp:settings.platformFeeBp,affiliateBp:referralBp,referralRole,productCategory:p.category||'Outros',paymentStatus:p.saleMode==='manual'?'manual_review':'awaiting_checkout',saleMode:p.saleMode,fulfillment:'new',inventoryState:'reserved',configRevision:settings.revision,client:['android','android-adm'].includes(body.client)?body.client:'web',returnTokenHash:hash(returnToken),liveMode:gateway?.liveMode||false,collectorId:gateway?.collectorId||'',useSplit:gateway?.useSplit||false,...(gateway?{paymentProvider:gateway.provider,paymentMethod:method}:{}),createdAt:now(),updatedAt:now(),commissionCents:0,recognizedFeeCents:0};
       if(central){order.collectionMode="central";order.sellerPaidCents=0;order.fundsReleased=false;order.providerNetCents=0;}
       if(gateway?.embedded){order.embedded=true;if(gateway.cryptoEmbedded)order.cryptoEmbedded=true;else order.embeddedRevision=gateway.embeddedRevision;}
       if(gateway?.nowCredentialId)order.nowCredentialId=gateway.nowCredentialId;
@@ -279,7 +286,7 @@ export class Service {
       const next={...o,...transition,inventoryState,needsAttention:attention,...(provider==='stripe'?{stripeSessionId:payment.id}:{}),
         ...(provider==='nowpayments'?{cryptoReview:payment.providerReview===true}:{}),
       };tx.set('orders',o.id,next);
-      if(o.affiliateId)tx.set('commissions',o.id,{...ledger,orderId:o.id,affiliateId:o.affiliateId,productTitle:o.productTitle,earnedCents:transition.commissionCents,paidCents:ledger?.paidCents||0,paymentStatus:transition.paymentStatus,...(o.collectionMode==='central'?{centralCollection:true}:{}),...(o.cryptoEmbedded?{cryptoCollection:true}:{}),updatedAt:now()});
+      if(o.affiliateId)tx.set('commissions',o.id,{...ledger,orderId:o.id,affiliateId:o.affiliateId,referralRole:o.referralRole||'affiliate',productTitle:o.productTitle,earnedCents:transition.commissionCents,paidCents:ledger?.paidCents||0,paymentStatus:transition.paymentStatus,...(o.collectionMode==='central'?{centralCollection:true}:{}),...(o.cryptoEmbedded?{cryptoCollection:true}:{}),updatedAt:now()});
       this.notice(tx,hash(`${o.id}:${transition.paymentId}:${transition.paymentUpdatedAt}:${transition.paymentStatus}`),'Pagamento atualizado',`${o.productTitle}: ${{paid:'pago',pending:'pendente',rejected:'recusado',cancelled:'cancelado',refunded:'estornado',partially_refunded:'estorno parcial',charged_back:'contestação',disputed:'em contestação'}[transition.paymentStatus]||transition.paymentStatus}.`,['admin',...o.members],o.id);
       return next;
     });
@@ -368,7 +375,7 @@ export class Service {
         assert(o.saleMode==='manual'&&o.paymentStatus==='manual_review',409,'MANUAL_ONLY','A confirmação manual é exclusiva de negociações assistidas abertas.');
         const reference=text(body.reference,5,180);assert(body.totalCents===o.totalCents,400,'AMOUNT','O valor recebido precisa corresponder ao pedido.');
         tx.set('orders',o.id,{...o,paymentStatus:'paid',manualReference:reference,confirmedBy:user.uid,inventoryState:'consumed',commissionCents:o.affiliateCents,recognizedFeeCents:o.platformCents,updatedAt:now()});
-        if(o.affiliateId)tx.set('commissions',o.id,{...ledger,orderId:o.id,affiliateId:o.affiliateId,productTitle:o.productTitle,earnedCents:o.affiliateCents,paidCents:ledger?.paidCents||0,paymentStatus:'paid',updatedAt:now()});
+        if(o.affiliateId)tx.set('commissions',o.id,{...ledger,orderId:o.id,affiliateId:o.affiliateId,referralRole:o.referralRole||'affiliate',productTitle:o.productTitle,earnedCents:o.affiliateCents,paidCents:ledger?.paidCents||0,paymentStatus:'paid',updatedAt:now()});
       }else if(body.action==='cancel'){
         assert(o.saleMode==='manual'&&o.paymentStatus==='manual_review',409,'MANUAL_ONLY','Apenas negociações assistidas abertas podem ser canceladas manualmente.');
         tx.set('orders',o.id,{...o,paymentStatus:'cancelled',inventoryState:'released',updatedAt:now()});if(p)tx.set('products',p.id,{...p,stock:p.stock+1});
@@ -442,11 +449,20 @@ export class Service {
     const user=await this.user(request,path==='/me'&&method==='GET'?url.searchParams.get('convite'):undefined),cfg=await this.settings();
     if(path==='/me'&&method==='GET'){
       const sellerConnections=await Promise.all([this.store.get('privateSellers',user.uid),this.store.get('privateStripeSellers',user.uid)]);
-      return {user,settings:cfg,sellerConnected:!!sellerConnections[0],stripeSellerConnected:!!sellerConnections[1],commerce:this.commerce.flags(await this.commerce.settings())};
+      return {user:await hydrateProfile(this.store,user,this.env),settings:cfg,sellerConnected:!!sellerConnections[0],stripeSellerConnected:!!sellerConnections[1],commerce:this.commerce.flags(await this.commerce.settings())};
     }
     if(path==='/profile'&&method==='PUT'){
-      const input=profileInput(body,cfg);await this.store.transaction(async tx=>{const p=await tx.get('profiles',user.uid);assert(p?.status==='active',403,'SUSPENDED','Conta desativada.');tx.set('profiles',user.uid,{...p,...input,updatedAt:now()});});return {saved:true};
+      const address=structuredProfile(body);
+      return this.ops.saveProfile(user,{...profileInput({...body,address:address.address},cfg),...address,analyticsConsent:body.analyticsConsent===true});
+
     }
+    if(path==='/affiliations/work'&&method==='GET')return this.ops.affiliateWork(user);
+    if(path==='/team/request'&&method==='POST')return this.ops.teamRequest(user,cfg);
+    if(path==='/privacy/requests'&&method==='POST')return this.ops.privacyRequest(user,body);
+    if(path==='/privacy/requests'&&method==='GET')return this.store.list('privacyRequests',[['uid','==',user.uid]],url.searchParams.get('cursor')||'');
+    if(path==='/analytics'&&method==='POST')return this.ops.analytics(user,cfg,body);
+    const affiliateRoute=path.match(/^\/products\/([\w-]+)\/affiliate$/);
+    if(affiliateRoute&&method==='POST')return this.ops.join(user,cfg,affiliateRoute[1]);
     if(path==='/pix-destination'&&method==='GET')return this.pix.destination(user);
     if(path==='/pix-destination'&&method==='PUT')return this.pix.saveDestination(user,cfg,body);
     if(path==='/mobile/authorize'&&method==='POST'){
@@ -495,6 +511,18 @@ export class Service {
     if(!path.startsWith('/admin/'))throw new AppError(404,'NOT_FOUND','Operação não encontrada.');
     requireAdmin(user);
     if((m=path.match(/^\/admin\/crypto-settlement\/([\w-]+)$/))&&method==='PUT')return this.cryptoEmbedded.reconcile(user,m[1],body);
+    if(path==='/admin/category-rules'&&method==='GET'){this.owner(user);return {revision:cfg.revision,rules:cfg.categories.map(c=>rulesFor(cfg,c)),platformFeeBp:cfg.platformFeeBp};}
+    if(path==='/admin/category-rules'&&method==='PUT')return this.ops.saveRules(user,body);
+    if(path==='/admin/users'&&method==='GET')return this.ops.people(user,url.searchParams.get('cursor')||'');
+    if((m=path.match(/^\/admin\/team\/([\w-]+)$/))&&method==='PUT')return this.ops.manageTeam(user,m[1],body);
+    if((m=path.match(/^\/admin\/team\/([\w-]+)\/bonus$/))&&method==='POST')return this.ops.grantBonus(user,m[1],body);
+    if(path==='/admin/team-bonuses'&&method==='GET'){this.owner(user);return this.store.list('teamBonuses',[],url.searchParams.get('cursor')||'');}
+    if((m=path.match(/^\/admin\/people\/([\w-]+)\/private$/))&&method==='POST')return this.ops.disclose(user,m[1],body);
+    if(path==='/admin/business'&&method==='PUT')return this.ops.legal(user,body);
+    if(path==='/admin/privacy-requests'&&method==='GET'){this.owner(user);return this.store.list('privacyRequests',[],url.searchParams.get('cursor')||'');}
+    if((m=path.match(/^\/admin\/privacy-requests\/([\w-]+)$/))&&method==='PUT')return this.ops.privacyResolve(user,m[1],body);
+    if(path==='/admin/intelligence'&&method==='GET')return this.ops.intelligence(user);
+    if(path==='/admin/health'&&method==='GET')return this.ops.health(user);
     if(path==='/admin/embedded-checkout'&&method==='GET')return this.embedded.status(user);
     if(path==='/admin/embedded-checkout'&&method==='PUT')return this.embedded.save(user,body);
     if(path==='/admin/commerce'&&method==='GET'){
@@ -506,7 +534,7 @@ export class Service {
     if(path==='/admin/commerce'&&method==='PUT')return this.commerce.saveSettings(user,body);
     if(path==='/admin/pix-transfers'&&method==='GET')return this.pix.list(user,url.searchParams.get('cursor')||'');
     if(path==='/admin/pix-transfers'&&method==='POST')return this.pix.create(user,body,request.headers.get('idempotency-key'));
-    if((m=path.match(/^\/admin\/pix-transfers\/(invite|commission|seller)\/([\w-]+)$/))&&method==='GET')return this.pix.preview(user,m[1],m[2]);
+    if((m=path.match(/^\/admin\/pix-transfers\/(invite|commission|seller|bonus)\/([\w-]+)$/))&&method==='GET')return this.pix.preview(user,m[1],m[2]);
     if((m=path.match(/^\/admin\/pix-transfers\/([\w-]+)\/sync$/))&&method==='POST')return this.pix.sync(user,m[1],body);
     if(path==='/admin/promotion-plans'&&method==='GET'){this.owner(user);return this.store.list('promotionPlans',[],url.searchParams.get('cursor')||'');}
     if(path==='/admin/promotion-plans'&&method==='POST')return this.commerce.savePlan(user,body);
@@ -545,8 +573,8 @@ export class Service {
         affiliateBp=integer(body.affiliateBp,0,10000);
         assert(!affiliateBp||(p.affiliateRequested??Boolean(p.affiliateBp)),400,'AFFILIATE_NOT_REQUESTED','O vendedor precisa solicitar afiliados para este anúncio.');
       }
-      splitMoney(p.priceCents,cfg.platformFeeBp,affiliateBp);
-      tx.set('products',p.id,{...p,affiliateBp,status:body.status,updatedAt:now()});this.audit(tx,user,'product.moderated',p.id,{status:body.status,affiliateBp});});return {saved:true};
+      let teamBp=p.teamBp||0;if(body.teamBp!==undefined){this.owner(user);teamBp=integer(body.teamBp,0,10000);assert(!teamBp||p.teamRequested,400,'TEAM_NOT_REQUESTED','O vendedor precisa autorizar a equipe de vendas.');}splitMoney(p.priceCents,cfg.platformFeeBp,affiliateBp);splitMoney(p.priceCents,cfg.platformFeeBp,teamBp);
+      tx.set('products',p.id,{...p,affiliateBp,teamBp,status:body.status,updatedAt:now()});this.audit(tx,user,'product.moderated',p.id,{status:body.status,affiliateBp,teamBp});});return {saved:true};
     }
     if((m=path.match(/^\/admin\/orders\/([\w-]+)$/))&&method==='PUT')return this.manualUpdate(user,m[1],body);
     if((m=path.match(/^\/admin\/commissions\/([\w-]+)\/payout$/))&&method==='POST'){

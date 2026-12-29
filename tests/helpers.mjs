@@ -23,7 +23,7 @@ export class MemoryStore {
   }
 }
 export const env={APP_URL:'https://central.example',ADMIN_EMAIL:'owner@example.com',PAYMENTS_ENABLED:'true',TOKEN_ENCRYPTION_KEY:Buffer.alloc(32,3).toString('base64')};
-export const user=(uid='buyer',extra={})=>({uid,email:`${uid}@example.com`,fullName:uid,status:'active',completed:true,seller:false,affiliate:false,consent:{version:'v1'},isAdmin:false,isOwner:false,emailVerified:true,authTime:Date.now()/1000,...extra});
+export const user=(uid='buyer',extra={})=>({uid,email:`${uid}@example.com`,fullName:uid,status:'active',completed:true,seller:false,affiliate:false,consent:{version:'v1',acceptedAt:new Date().toISOString()},isAdmin:false,isOwner:false,emailVerified:true,authTime:Date.now()/1000,...extra});
 export const owner=user('owner',{email:'owner@example.com',isAdmin:true,isOwner:true,seller:true});
 export const product={id:'product_1',title:'Produto real de teste automatizado',description:'Descrição suficiente para validar.',sellerId:'seller',category:'Outros',priceCents:10000,affiliateBp:1000,saleMode:'manual',stock:5,status:'published',image:'',createdAt:'2026-11-20T10:00:00Z'};
 export const settings={brand:'SAM CONECTA',revision:1,maintenance:false,marketplaceEnabled:true,affiliatesEnabled:true,projectsEnabled:false,paymentsEnabled:true,platformFeeBp:500,categories:['Outros'],termsVersion:'v1',termsText:'Termos de teste',privacyText:'Privacidade de teste'};

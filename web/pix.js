@@ -58,7 +58,7 @@ export function pixTransfersTable(transfers){
   return '<section class="panel gap-top"><h2>Pix pelo Mercado Pago</h2>'
     +(transfers.length?'<div class="table-wrap"><table><thead><tr><th>Beneficiário</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>'
     +transfers.map(transfer=>{
-      const label=transfer.kind==='invite'?'Convite':transfer.kind==='seller'?'Venda':'Comissão';
+      const label=transfer.kind==='invite'?'Convite':transfer.kind==='seller'?'Venda':transfer.kind==='bonus'?'Bonificação':'Comissão';
       return '<tr><td><strong>'+esc(transfer.recipientName||'Beneficiário')+'</strong><small>'+label+' · '+date(transfer.createdAt)+'</small></td>'
         +'<td>'+money(transfer.amountCents)+'</td><td>'+esc(transferLabel[transfer.state]||transfer.state)+'</td>'
         +'<td><button class="button secondary small" type="button" data-action="pix-transfer-detail" data-id="'+esc(transfer.id)+'">Conferir</button></td></tr>';

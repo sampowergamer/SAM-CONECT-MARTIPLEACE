@@ -89,7 +89,7 @@ export function invitesPage(data,origin){
       ${data.enabled?`<strong class="product-price">${money(data.rewardCents)}</strong><p>Por novo cadastro qualificado, após aprovação do ADM.</p>
         ${data.code?`<label class="field"><span>Seu link de convite</span><input class="input" id="invite-share" value="${esc(url.href)}" readonly></label>${button('Copiar link de convite','copy-invite','secondary')}`:button('Gerar meu link','invite-link')}`
         : '<p>O programa está pausado para novos convites.</p>'}
-    </section><section class="panel gap-top"><h2>Meus convites</h2>
+    </section><section class="panel gap-top"><h2>Meus convites</h2><p>Convites são diferentes das comissões sobre vendas. O valor é definido e ativado pelo proprietário; cadastros duplicados, autoindicações ou recompensas pendentes não equivalem a um Pix recebido.</p>
     ${data.items.length?`<div class="table-wrap"><table><thead><tr><th>Cadastro</th><th>Valor</th><th>Situação</th></tr></thead><tbody>${data.items.map(invite=>`<tr><td>${date(invite.createdAt)}</td><td>${money(invite.amountCents)}</td><td>${inviteLabels[invite.state]}</td></tr>`).join('')}</tbody></table></div>`:'<p>Os convites registrados aparecem aqui.</p>'}
     </section>`;
 }

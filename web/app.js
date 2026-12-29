@@ -1,3 +1,4 @@
+import {ruleFor,specInputs,readSpecs,specDisplay,quote,quoteHtml,ruleRow,readRules,categoriesPage,workPage,bonusList,trendsPage,healthPage,businessPage,privacyPage,introHtml,teamLabel} from './operations.js';
 import {initializeApp} from 'firebase/app';
 import {getAuth,onAuthStateChanged,signInWithPopup,GoogleAuthProvider,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendPasswordResetEmail,sendEmailVerification,signOut,signInWithCustomToken} from 'firebase/auth';
 import {
@@ -49,13 +50,13 @@ function chrome(){
   const activeRoute=productIdFromRoute(route)||reviewRoute(route,'checkout')?'explorar':reviewRoute(route,'pacote')?'vendas':route;
   const menu=isAdmin
     ? [['central','Visão geral','home'],['catalogo','Catálogo','grid'],['pedidos-adm','Pedidos','bag'],
-      ...(owner()?[['pessoas','Pessoas','users'],['repasses','Comissões','wallet']]:[]),['novidades-adm','Novidades','news'],
+      ...(owner()?[['pessoas','Pessoas e equipe','users'],['repasses','Comissões','wallet'],['categorias','Categorias e taxas','grid'],['tendencias','Inteligência de mercado','trend'],['operacao','Central operacional','shield'],['empresa','Empresa e privacidade','building']]:[]),['novidades-adm','Novidades','news'],
       ...(owner()?[['projetos-adm','Projetos','building'],['integracoes','Integrações','plug'],['comercial','Promoções e pagamentos','trend'],['configuracoes','Configurações','settings'],['historico','Histórico','history']]:[])]
     : [['explorar','Vitrine','home'],['pedidos','Meus pedidos','bag'],['vendas','Quero vender','package'],
-      ['afiliados','Quero indicar','users'],
+      ['afiliados','Meu trabalho','users'],
       ...(state.commerce.invitesEnabled?[['convites','Convidar e ganhar','users']]:[]),
       ...(state.commerce.promotionsEnabled?[['promocoes','Promover anúncios','trend']]:[]),...(state.cfg.projectsEnabled?[['projetos','Projetos','building']]:[]),
-      ['novidades','Novidades','news'],['perfil','Meu perfil','person']];
+      ['novidades','Novidades','news'],['perfil','Meu perfil','person'],['privacidade','Privacidade','shield']];
   const topbar=isAdmin
     ? `<header class="topbar">
         <button class="icon-btn mobile-menu" data-action="menu" aria-label="Abrir menu" aria-controls="main-menu" aria-expanded="false">${icon('menu')}</button>
@@ -129,6 +130,7 @@ async function route(){
     else if(r==='central'&&admin())html=await dashboard();
     else if(r==='implantacao'&&owner()&&admin())html=title('Como colocar sua central no ar','A configuração inicial conecta os aplicativos à sua plataforma.')+setupPage();
     else if(r==='implantacao')html=empty('Página indisponível','Volte ao catálogo para continuar.',link('Explorar produtos','explorar'),'info');
+    else if(r==='privacidade')html=privacyPage(state.cfg,state.user,state.user?await collection('/privacy/requests'):[]);
     else if(!state.user)html=noLogin();
     else if(r==='perfil')html=storefrontProfile(state.user,state.cfg,initialsFor(state.user));
     else if(r==='vendas')html=await salesPage();
@@ -145,6 +147,10 @@ async function route(){
     else if(r==='pedidos'||r==='pedidos-adm'&&admin())html=await ordersPage(r==='pedidos-adm');
     else if(r==='integracoes'&&owner()&&admin())html=await integrationsPage();
     else if(r==='comercial'&&owner()&&admin())html=await commerceAdmin();
+    else if(r==='categorias'&&owner()&&admin())html=categoriesPage(await api('/admin/category-rules'));
+    else if(r==='tendencias'&&owner()&&admin())html=trendsPage(await api('/admin/intelligence'),state.cfg);
+    else if(r==='operacao'&&owner()&&admin())html=healthPage(await api('/admin/health'));
+    else if(r==='empresa'&&owner()&&admin())html=businessPage(state.cfg,await collection('/admin/privacy-requests'));
     else if(r==='configuracoes'&&owner()&&admin())html=settingsPage();
     else if(r==='pessoas'&&owner()&&admin())html=await usersPage();
     else if(r==='repasses'&&owner()&&admin())html=await payoutsPage();
@@ -153,6 +159,9 @@ async function route(){
     else if(r==='historico'&&owner()&&admin())html=await auditPage();
     else html=empty('Página indisponível','Escolha uma opção no menu para continuar.',link('Explorar produtos','explorar'),'info');
     if(epoch!==state.epoch)return;root.innerHTML=html;
+    if(linkedProduct&&state.data.currentProduct)track('views',linkedProduct);
+    if(checkoutProduct)track('checkouts',checkoutProduct);
+    if(r==='explorar'&&!admin()&&!modal.open&&!sessionStorage.getItem('sam.intro.seen')&&!localStorage.getItem('sam.intro.dismissed')){sessionStorage.setItem('sam.intro.seen','1');dialog('Conheça o SAM CONECTA',introHtml());}
   }catch(e){if(epoch===state.epoch)root.innerHTML=title('Não foi possível carregar','Confira a conexão com a sua central.')+empty('Operação indisponível',e.message,button('Tentar novamente','refresh'),'info');}
 }
 function setupPage(){return `<div class="grid two"><section class="panel"><div class="panel-head"><h2>Configuração inicial</h2>${badge('draft')}</div><ol class="checklist"><li>Envie a pasta do projeto ao GitHub e importe o repositório na Netlify.</li><li>Crie um projeto Firebase exclusivo e ative Authentication, Google, e-mail/senha e Firestore.</li><li>Preencha as variáveis de <code>.env.example</code> na Netlify e publique novamente.</li><li>Entre com o e-mail proprietário verificado para abrir o ADM.</li><li>Publique seus termos e sua privacidade em Configurações.</li><li>Cadastre o Mercado Pago em Integrações, teste e homologue uma compra.</li><li>Nos APKs, informe a mesma URL HTTPS publicada.</li></ol><p class="setup-footer">O ZIP inclui o guia completo para Firebase, GitHub, Netlify, Mercado Pago e Android.</p></section><section class="panel"><h2>Uma regra para todos os canais</h2><p>O servidor valida cada operação. O painel web e o ADM do celular consultam essa mesma regra, e o usuário recebe o resultado autorizado.</p><div class="callout"><h3>Conexão verificada por capacidade</h3><p>O teste informa se a API respondeu, autenticou e quais operações foram verificadas. Uma resposta positiva de login não comprova um pagamento completo.</p></div><div class="callout"><h3>Novos serviços por conectores</h3><p>Firebase, Mercado Pago e Stripe estão disponíveis. Outros bancos e pagamentos precisam de adaptadores. Uma troca de banco também precisa levar os dados existentes.</p></div><div class="callout"><h3>Aplicativos ligados à central</h3><p>As configurações são atualizadas a cada 20 segundos com a tela aberta. Cada comando também é conferido pelo servidor, mesmo se a tela ainda estiver desatualizada.</p></div></section></div>`;}
@@ -241,10 +250,13 @@ function productForm(p={}){
       ${field('Preço em R$','price',p.priceCents?formatPrice.format(p.priceCents/100):'','text','required inputmode="decimal" placeholder="0,00"')}
       ${select('Como acontece a venda','saleMode',[['online','Pagamento online'],['manual','Negociação assistida']],p.saleMode||'online')}
       ${field('Unidades disponíveis','stock',p.stock??1,'number','required min="0" max="1000000"')}
+      <div class="wide listing-step" id="product-specs">${specInputs(p.category||state.cfg.categories[0],state.cfg,p.specifications)}</div>
       <div class="wide">${area('Descrição do produto','description',p.description,'required minlength="10" maxlength="6000"')}</div>
       <div class="wide">
-        ${check('Quero que vendedores afiliados ajudem a vender este produto', 'affiliateRequested',p.affiliateRequested??Boolean(p.affiliateBp))}
-        <small>A administração aprova a participação e define a comissão.</small>
+        ${check('Permitir afiliados independentes divulgarem este anúncio', 'affiliateRequested',p.affiliateRequested??Boolean(p.affiliateBp))}
+        ${check('Permitir vendedores aprovados da equipe SAM divulgarem este anúncio','teamRequested',p.teamRequested)}
+        <small>A administração define as duas comissões. Apenas uma é aplicada por venda.</small>
+        <div data-price-advice>${quoteHtml(state.cfg,p.category||state.cfg.categories[0],p.priceCents||0)}</div>
         <fieldset class="photo-picker">
           <legend>Fotos do anúncio</legend>
           ${photos.map((url,index)=>`<label class="retained-photo"><img src="${esc(url)}" alt="Foto ${index+1}"><input type="checkbox" name="keepPhoto" value="${esc(url)}" checked> Manter foto ${index+1}</label>`).join('')}
@@ -285,7 +297,7 @@ document.addEventListener('change',event=>{
     `<div class="row">${esc(file.name)} <button type="button" class="button ghost small" data-action="remove-photo" data-id="${index}">Remover</button></div>`
   ).join('');
 });
-async function affiliatePage(){const rows=await collection('/commissions');state.data.commissions=rows;const earned=rows.reduce((s,c)=>s+c.earnedCents,0),paid=rows.reduce((s,c)=>s+c.paidCents,0);return title('Sua indicação tem valor','Compartilhe produtos com seu link. A comissão acompanha o pagamento confirmado.','<div class="row">'+link('Escolher produtos','explorar')+button('Chave Pix para receber','pix-destination','secondary small')+'</div>')+(!state.cfg.affiliatesEnabled?'<div class="strip">O programa de afiliados está pausado.</div>':'')+`<div class="grid three"><div class="panel metric"><div class="label">Comissões apuradas</div><div class="value">${money(earned)}</div></div><div class="panel metric"><div class="label">Repasses registrados</div><div class="value">${money(paid)}</div></div><div class="panel metric"><div class="label">Pendente de repasse</div><div class="value">${money(earned-paid)}</div></div></div><section class="panel gap-top"><h2>Como funciona</h2><p>No produto, toque em “Obter link de indicação”. A compra realizada por esse link fica vinculada à sua conta. Cancelamentos, estornos e contestações ajustam a comissão.</p><p>O repasse ao afiliado é realizado pela administração e registrado com a referência da transferência. Esta versão não executa transferências automáticas.</p></section><section class="panel gap-top"><h2>Minhas comissões</h2>${commissionsTable(rows,false)}</section>`;}
+async function affiliatePage(){const d=await api('/affiliations/work');return workPage(d,state.cfg,commissionsTable);}
 function ordersTable(rows){return rows.length?`<div class="table-wrap"><table><thead><tr><th>Pedido / produto</th><th>Valor</th><th>Pagamento</th><th>Data</th><th>Ação</th></tr></thead><tbody>${rows.map(o=>`<tr><td><strong>${esc(o.productTitle)}</strong><small>${esc(o.id.slice(-10))}${o.checkoutError?' · Checkout em revisão':''}${o.needsAttention?' · Atenção ao estoque':''}</small></td><td>${money(o.totalCents)}</td><td>${badge(o.paymentStatus)}${o.saleMode==='online'?`<small>${esc(orderPaymentLabel(o))}</small>`:''}</td><td class="nowrap">${date(o.createdAt)}</td><td><button class="button secondary small" data-action="order" data-id="${esc(o.id)}">Abrir</button></td></tr>`).join('')}</tbody></table></div>`:empty('Nenhum pedido por aqui','As compras e solicitações de negociação aparecerão nesta lista.');}
 async function ordersPage(all){const rows=await collection(all?'/admin/orders':'/orders');state.data.orders=rows;return title(all?'Pedidos da plataforma':'Meus pedidos',all?'Pagamentos online e negociações que precisam da sua equipe.':'Acompanhe suas compras e vendas na mesma conta.')+`<section class="panel">${ordersTable([...rows].sort((a,b)=>String(b.createdAt).localeCompare(a.createdAt)))}</section>`;}
 function mpFeeValue(o){if(o.paymentProvider==='nowpayments')return o.nowSettlement?money(o.totalCents-o.nowSettlement.netCents):'A converter';const f=o.mpFinancial;return f?.state==='verified'?money(f.deductedCents):'A conferir';}
@@ -391,7 +403,8 @@ function nowPaymentsForm(){
   </form>`);
 }
 function settingsPage(){const c=state.cfg;return title('Configurações da central','As regras salvas aqui valem para os aplicativos e para o navegador.')+`<section class="panel"><form data-form="settings" data-revision="${c.revision}"><div class="settings-section"><h2>Identidade e acesso</h2><div class="form-grid">${field('Nome da plataforma','brand',c.brand,'text','required maxlength="70"')}${field('Taxa da plataforma (%)','fee',decimal(c.platformFeeBp),'text','required inputmode="decimal"')}</div>${check('Modo de manutenção','maintenance',c.maintenance,'Pausa operações dos usuários. A administração mantém acesso.')}${check('Habilitar catálogo e vendas','marketplaceEnabled',c.marketplaceEnabled)}${check('Habilitar indicações de afiliados','affiliatesEnabled',c.affiliatesEnabled)}${check('Habilitar pagamentos Mercado Pago','paymentsEnabled',c.paymentsEnabled,'Exige credenciais testadas e PAYMENTS_ENABLED=true na Netlify.')}${check('Exibir projetos de aportes','projectsEnabled',c.projectsEnabled,'Exibe projetos publicados e permite registrar interesse. Sem cobrança nem rendimento automático nesta versão.')}</div><div class="settings-section"><h2>Categorias do catálogo</h2>${area('Uma categoria por linha','categories',c.categories.join('\n'),'required maxlength="2500"')}</div><div class="settings-section"><h2>Termos e privacidade</h2><p>Publique os textos específicos da sua operação. Ao alterar os textos, altere também a versão para solicitar um novo aceite.</p>${field('Versão dos termos','termsVersion',c.termsVersion,'text','required maxlength="80"')}${area('Termos de uso publicados','termsText',c.termsText,'maxlength="30000"')}${area('Política de privacidade publicada','privacyText',c.privacyText,'maxlength="30000"')}</div><div class="row"><span class="tag">Revisão carregada: ${c.revision}</span><button class="button right" type="submit">Salvar configurações</button></div></form></section>`;}
-async function usersPage(){const rows=await collection('/admin/users');state.data.users=rows;return title('Pessoas da sua rede','Gerencie acesso de usuários e administradores.')+`<section class="panel"><div class="table-wrap"><table><thead><tr><th>Pessoa</th><th>Perfil</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${rows.map(u=>`<tr><td><strong>${esc(u.fullName||'Cadastro incompleto')}</strong><small>${esc(u.email)}</small></td><td>${u.role==='admin'?'Administrador':u.seller&&u.affiliate?'Vendedor e afiliado':u.seller?'Vendedor':u.affiliate?'Afiliado':'Usuário'}</td><td>${badge(u.status)}</td><td>${u.uid===state.user.uid?'<small>Sua conta</small>':`<button class="button secondary small" data-action="manage-user" data-id="${esc(u.uid)}">Gerenciar</button>${u.seller?` <button class="button secondary small" data-action="link-stripe-seller" data-id="${esc(u.uid)}">Vincular Stripe</button>`:''}`}</td></tr>`).join('')}</tbody></table></div></section>`;}
+async function usersPage(){const rows=await collection('/admin/users'),bonuses=await collection('/admin/team-bonuses');state.data.users=rows;return title('Pessoas e equipe de vendas','Controle acessos, candidaturas, chaves Pix e bonificações.')+`<section class="panel"><div class="table-wrap"><table><thead><tr><th>Pessoa</th><th>Perfil</th><th>Equipe / Pix</th><th>Ação</th></tr></thead><tbody>${rows.map(u=>`<tr><td><strong>${esc(u.fullName||'Cadastro incompleto')}</strong><small>${esc(u.email)}</small></td><td>${badge(u.status)}<small>${u.seller?'Anunciante · ':''}${u.affiliate?'Afiliado':''}</small></td><td>${esc(teamLabel(u.teamStatus))}<small>${esc(u.pix?.mask||'Pix não cadastrado')}</small></td><td>${u.uid!==state.user.uid?`<button class="button secondary small" data-action="manage-user" data-id="${esc(u.uid)}">Acesso</button> <button class="button secondary small" data-action="team-manage" data-id="${esc(u.uid)}">Equipe</button> ${u.teamStatus==='active'?`<button class="button secondary small" data-action="team-bonus" data-id="${esc(u.uid)}">Bonificação</button>`:''}`:''} <button class="button secondary small" data-action="reveal-user" data-id="${esc(u.uid)}">Dados protegidos</button>${u.seller?` <button class="button secondary small" data-action="link-stripe-seller" data-id="${esc(u.uid)}">Vincular Stripe</button>`:''}</td></tr>`).join('')}</tbody></table></div></section><section class="panel gap-top"><h2>Bonificações</h2>${bonusList(bonuses,true)}</section>`;}
+
 function commissionsTable(rows,payout){return rows.length?`<div class="table-wrap"><table><thead><tr><th>Venda</th><th>Apurado</th><th>Repassado</th><th>Diferença</th>${payout?'<th>Ação</th>':''}</tr></thead><tbody>${rows.map(c=>`<tr><td><strong>${esc(c.productTitle)}</strong><small>${esc(c.orderId.slice(-10))}</small></td><td>${money(c.earnedCents)}</td><td>${money(c.paidCents)}${c.pendingPixId?'<small>Pix em processamento</small>':''}</td><td>${money(c.earnedCents-c.paidCents)}</td>${payout?`<td><button class="button secondary small" data-action="payout" data-id="${esc(c.id)}" ${c.earnedCents<=c.paidCents&&!c.lastPixId?'disabled':''}>${c.lastPixId?'Conferir Pix':'Repassar'}</button></td>`:''}</tr>`).join('')}</tbody></table></div>`:empty('Nenhuma comissão apurada','As comissões entram aqui após a confirmação de uma venda indicada.','','wallet');}
 async function payoutsPage(){
   const [rows,transfers,sellerOrders]=await Promise.all([collection('/admin/commissions'),collection('/admin/pix-transfers'),collection('/admin/seller-payouts')]);
@@ -472,7 +485,7 @@ document.addEventListener('click',async event=>{
     else if(a==='menu')toggleMenu();
     else if(a==='store-results')showStoreResults();
     else if(a==='store-category'){
-      filters.category=id===filters.category?'':id;
+      filters.category=id===filters.category?'':id;track('searches');
       renderStoreResults();
     }
     else if(a==='clear-store-filters'){
@@ -565,10 +578,20 @@ document.addEventListener('click',async event=>{
     else if(a==='edit-product')productForm(findProduct(id));
     else if(a==='buy')await buy(id);
     else if(a==='affiliate-link'){
-      if(!state.user){loginForm();return;}if(!state.user.affiliate||!state.user.completed){toast('Ative seu perfil de afiliado para indicar.');location.hash='perfil';modal.close();return;}
+      if(!state.user){loginForm();return;}if((!state.user.affiliate&&state.user.teamStatus!=='active')||!state.user.completed){toast('Ative seu perfil de afiliado para indicar.');location.hash='perfil';modal.close();return;}
+      let affiliation;try{affiliation=await api('/products/'+id+'/affiliate',{method:'POST',body:{}});}catch(e){if(e.code==='PIX_DESTINATION'){dialog('Cadastre seu Pix primeiro',pixDestinationForm(await api('/pix-destination')));return;}if(e.code==='PROFILE_REQUIRED'){location.hash='perfil';toast(e.message,true);return;}throw e;}
       const url=new URL('/',location.origin);url.searchParams.set('product',id);url.searchParams.set('ref',state.user.uid);url.hash=productRoute(id);
-      dialog('Seu link de indicação',`<p>Compartilhe este link com quem se interessar pelo produto.</p>${field('Link exclusivo','affiliateLink',url.href,'text','readonly')}<div class="dialog-actions">${button('Copiar link','copy-affiliate')}</div>`);
+      dialog('Seu link de indicação',`<p>Afiliação registrada. Comissão atual: <strong>${pct(affiliation.bp)}</strong> · estimativa de ${money(affiliation.commissionCents)} por venda confirmada. Compartilhe com pessoas interessadas.</p>${field('Link exclusivo','affiliateLink',url.href,'text','readonly')}<div class="dialog-actions">${button('Copiar link','copy-affiliate')}</div>`);
     }
+    else if(a==='intro-done'){if(modal.querySelector('[name=intro-never]')?.checked)localStorage.setItem('sam.intro.dismissed','1');modal.close();}
+    else if(a==='team-request'){dialog('Equipe de vendas','<p>Solicite avaliação para integrar a equipe. A aprovação e as condições da atividade são definidas pela administração; isto não formaliza um contrato de trabalho.</p><form data-form="team-request"><button class="button full" type="submit">Enviar solicitação</button></form>');}
+    else if(a==='category-add'){document.querySelector('#category-rows').insertAdjacentHTML('beforeend',ruleRow({},true));}
+    else if(a==='suggest-rule'){const row=el.closest('[data-rule]'),model=row.querySelector('[name=schema]').value;row.querySelector('[name=affiliate]').value=model==='vehicle'?'5,00':'4,00';row.querySelector('[name=team]').value=model==='vehicle'?'6,00':'6,00';toast('Exemplo editável, não uma taxa de mercado. Revise antes de salvar.');}
+    else if(a==='team-manage'){const u=state.data.users.find(x=>x.uid===id);dialog('Equipe de vendas',`<p>${esc(u.fullName)} · ${esc(teamLabel(u.teamStatus))}</p><form data-form="team-manage" data-id="${esc(id)}">${select('Situação','status',[['active','Aprovar'],['paused','Pausar'],['rejected','Recusar'],['none','Remover da equipe']],u.teamStatus==='active'?'active':'paused')}<button class="button full" type="submit">Salvar decisão</button></form>`);}
+    else if(a==='team-bonus'){dialog('Bonificação da equipe',`<form data-form="team-bonus" data-id="${esc(id)}">${field('Valor (R$)','amount','','text','required inputmode="decimal"')}${field('Motivo','reason','','text','required minlength="4" maxlength="180"')}${field('Referência única','reference','','text','required minlength="5" maxlength="120"')}<button class="button full" type="submit">Aprovar bonificação</button></form>`);}
+    else if(a==='bonus-payout'){dialog('Repasse de bonificação',pixPaymentForm(await api('/admin/pix-transfers/bonus/'+id)));}
+    else if(a==='reveal-user'){dialog('Consultar dados protegidos',`<p>A consulta será registrada. Informe a finalidade, sem inserir dados pessoais neste campo.</p><form data-form="private-profile" data-id="${esc(id)}">${field('Justificativa','reason','','text','required minlength="8" maxlength="180"')}<button class="button full" type="submit">Consultar</button></form>`);}
+    else if(a==='privacy-resolve'){dialog('Responder solicitação',`<form data-form="privacy-resolve" data-id="${esc(id)}">${area('Resposta ao titular','response','','required minlength="4" maxlength="1000"')}<button class="button full" type="submit">Registrar resposta</button></form>`);}
     else if(a==='copy-affiliate')await copyField(modal.querySelector('[name=affiliateLink]'));
     else if(a==='order')await orderDialog(id);
     else if(a==='sync-order'){el.disabled=true;await api('/orders/'+id+'/sync',{method:'POST',body:{}});await orderDialog(id);}
@@ -587,13 +610,15 @@ document.addEventListener('click',async event=>{
     else if(a==='configure-nowpayments')nowPaymentsForm();
     else if(a==='test-integration'){el.disabled=true;const r=await api('/admin/integrations/'+id+'/test',{method:'POST',body:{}});dialog('Resultado da conexão',`<div class="row"><span class="status ${r.authenticated?'good':'bad'}">${r.authenticated?'Autenticação verificada':'Falha na conexão'}</span></div><div class="gap-top">${r.checks.map(c=>`<p>${icon(c.ok?'check':'info')} ${esc(c.name)} · ${c.ok?'verificado':'pendente'}</p>`).join('')}</div><div class="strip info">${esc(r.scope)}</div><p>Conferido em ${date(r.checkedAt)}.</p>`);}
     else if(a==='adapter-help')dialog('Adicionar uma nova integração','<p>Cada serviço possui autenticação, formato de dados, eventos e operações diferentes. É necessário implementar seu conector no servidor e testar cada capacidade.</p><p>Para um novo banco, o processo inclui cópia dos dados, comparação, migração de identidade e plano de retorno. Colar uma chave não transfere os registros.</p><p>O projeto inclui <code>docs/CONECTORES.md</code> com os contratos e os pontos de extensão.</p>');
-    else if(a==='manage-user'){const u=state.data.users.find(u=>u.uid===id);dialog('Gerenciar usuário',`<p><strong>${esc(u.fullName)}</strong><br>${esc(u.email)}</p><p>Documento: ${esc(u.documentNumber||'Não informado')}<br>Telefone: ${esc(u.phone||'Não informado')}<br>Endereço: ${esc(u.address||'Não informado')}</p><form data-form="user" data-id="${esc(id)}">${select('Acesso','status',[['active','Ativo'],['suspended','Desativado']],u.status)}${select('Permissão','role',[['user','Usuário'],['admin','Administrador operacional']],u.role)}<button type="submit" class="button full">Salvar acesso</button></form>`);}
+    else if(a==='manage-user'){const u=state.data.users.find(u=>u.uid===id);dialog('Gerenciar usuário',`<p><strong>${esc(u.fullName)}</strong><br>${esc(u.email)}</p><p>Documento: ${esc(u.documentMask||'Não informado')}<br>Telefone: ${esc(u.phoneMask||'Não informado')}<br>Pix: ${esc(u.pix?.mask||'Não informado')}<br>Equipe: ${esc(teamLabel(u.teamStatus))}</p><form data-form="user" data-id="${esc(id)}">${select('Acesso','status',[['active','Ativo'],['suspended','Desativado']],u.status)}${select('Permissão','role',[['user','Usuário'],['admin','Administrador operacional']],u.role)}<button type="submit" class="button full">Salvar acesso</button></form>`);}
     else if(a==='moderate'){
       const p=findProduct(id);
-      const requested=p.affiliateRequested??Boolean(p.affiliateBp);
+      const requested=p.affiliateRequested??Boolean(p.affiliateBp),q=quote(state.cfg,p.category,p.priceCents);
       dialog('Publicação do produto',`<h3>${esc(p.title)}</h3><form data-form="moderate" data-id="${esc(id)}">
         ${select('Situação','status',[['published','Publicado'],['paused','Pausado'],['rejected','Recusado']],p.status)}
-        ${owner()&&requested?field('Comissão aprovada (%)','affiliate',decimal(p.affiliateBp||0),'text','required inputmode="decimal"'):''}
+        ${owner()&&requested?field('Comissão aprovada (%)','affiliate',decimal(p.affiliateBp||q.affiliate),'text','required inputmode="decimal"'):''}
+        ${owner()&&p.teamRequested?field('Comissão equipe (%)','team',decimal(p.teamBp||q.team),'text','required inputmode="decimal"'):''}
+        <div>${quoteHtml(state.cfg,p.category,p.priceCents)}</div>
         <p>${requested?'O vendedor solicitou afiliados. Comissão zero mantém a indicação desativada.':'O vendedor não solicitou afiliados.'}</p>
         <button type="submit" class="button full">Salvar publicação</button>
         ${owner()&&state.commerce.promotionsEnabled?'<button type="button" class="button secondary full gap-top" data-action="manage-promotion" data-id="'+esc(id)+'">Gerenciar destaque</button>':''}
@@ -641,7 +666,15 @@ document.addEventListener('submit',async event=>{
       return;
     }
     if(type==='forgot'){await sendPasswordResetEmail(state.auth,val(f,'email'));toast('Se existir uma conta para esse e-mail, você receberá instruções.');modal.close();return;}
-    if(type==='profile'){await api('/profile',{method:'PUT',body:{fullName:val(f,'fullName'),documentNumber:val(f,'documentNumber'),phone:val(f,'phone'),address:val(f,'address'),seller:checked(f,'seller'),affiliate:checked(f,'affiliate'),acceptTerms:checked(f,'acceptTerms'),termsVersion:f.dataset.termsVersion}});await loadMe();}
+    if(type==='profile'){await api('/profile',{method:'PUT',body:{fullName:val(f,'fullName'),documentNumber:val(f,'documentNumber'),phone:val(f,'phone'),addressDetails:Object.fromEntries(['cep','street','number','district','city','uf','complement'].map(k=>[k,val(f,k)])),analyticsConsent:checked(f,'analyticsConsent'),seller:checked(f,'seller'),affiliate:checked(f,'affiliate'),acceptTerms:checked(f,'acceptTerms'),termsVersion:f.dataset.termsVersion}});await loadMe();}
+    else if(type==='category-rules'){await api('/admin/category-rules',{method:'PUT',body:{rules:readRules(f),expectedRevision:Number(f.dataset.revision)}});await loadMe();}
+    else if(type==='team-request'){await api('/team/request',{method:'POST',body:{}});await loadMe();}
+    else if(type==='team-manage')await api('/admin/team/'+id,{method:'PUT',body:{status:val(f,'status')}});
+    else if(type==='team-bonus')await api('/admin/team/'+id+'/bonus',{method:'POST',body:{amountCents:cents(val(f,'amount')),reason:val(f,'reason'),reference:val(f,'reference')}});
+    else if(type==='private-profile'){const p=await api('/admin/people/'+id+'/private',{method:'POST',body:{reason:val(f,'reason')}});dialog('Dados protegidos',`<p>${esc(p.fullName)}<br>${esc(p.email)}</p><p>CPF/CNPJ: ${esc(p.documentNumber)}<br>Telefone: ${esc(p.phone)}<br>Endereço: ${esc(p.address)}<br>Pix: ${esc(p.pix?.value||'Não cadastrado')}</p><p>Consulta auditada. Não compartilhe esses dados sem finalidade autorizada.</p>`);return;}
+    else if(type==='business'){await api('/admin/business',{method:'PUT',body:{name:val(f,'name'),cnpj:val(f,'cnpj'),email:val(f,'email'),address:val(f,'address'),support:val(f,'support'),profileRefreshDays:Number(val(f,'profileRefreshDays')),requireFreshProfile:checked(f,'requireFreshProfile'),analyticsEnabled:checked(f,'analyticsEnabled'),expectedRevision:Number(f.dataset.revision)}});await loadMe();}
+    else if(type==='privacy-request')await api('/privacy/requests',{method:'POST',body:{type:val(f,'type'),message:val(f,'message')}});
+    else if(type==='privacy-resolve')await api('/admin/privacy-requests/'+id,{method:'PUT',body:{response:val(f,'response')}});
     else if(type==='settings'){await api('/admin/settings',{method:'PUT',body:{brand:val(f,'brand'),platformFeeBp:cents(val(f,'fee')),categories:val(f,'categories').split('\n').map(x=>x.trim()).filter(Boolean),termsVersion:val(f,'termsVersion'),termsText:val(f,'termsText'),privacyText:val(f,'privacyText'),maintenance:checked(f,'maintenance'),marketplaceEnabled:checked(f,'marketplaceEnabled'),affiliatesEnabled:checked(f,'affiliatesEnabled'),projectsEnabled:checked(f,'projectsEnabled'),paymentsEnabled:checked(f,'paymentsEnabled'),expectedRevision:Number(f.dataset.revision)}});await loadMe();}
     else if(type==='mercadopago'){await api('/admin/integrations/mercadopago',{method:'PUT',body:{accessToken:val(f,'accessToken'),webhookSecret:val(f,'webhookSecret'),clientId:val(f,'clientId'),clientSecret:val(f,'clientSecret'),environment:val(f,'environment'),expectedRevision:Number(f.dataset.revision)}});await loadMe();}
     else if(type==='nowpayments'){
@@ -713,7 +746,7 @@ document.addEventListener('submit',async event=>{
       if(url)images.push(url);
       await api('/products'+(id?'/'+id:''),{method:id?'PUT':'POST',body:{
         title:val(f,'title'),description:val(f,'description'),category:val(f,'category'),priceCents:cents(val(f,'price').replace(/\./g,'').replace(/,$/,'')),
-        affiliateRequested:f.elements.affiliateRequested.checked,saleMode:val(f,'saleMode'),stock:Number(val(f,'stock')),images,listingUrl:val(f,'listingUrl')
+        affiliateRequested:f.elements.affiliateRequested.checked,teamRequested:checked(f,'teamRequested'),specifications:readSpecs(f),saleMode:val(f,'saleMode'),stock:Number(val(f,'stock')),images,listingUrl:val(f,'listingUrl')
       }});
     }
     else if(type==='buy'){
@@ -721,7 +754,7 @@ document.addEventListener('submit',async event=>{
       const result=await api('/orders',{method:'POST',headers:{'Idempotency-Key':f.dataset.key},body:{productId:id,affiliateId:ref,client:checkoutClient()}});
       modal.close();if(result.checkoutUrl)nativeExternal(result.checkoutUrl);else{toast('Pedido registrado.');location.hash='pedidos';await route();await orderDialog(result.id);}return;
     }
-    else if(type==='moderate')await api('/admin/products/'+id+'/status',{method:'PUT',body:{status:val(f,'status'),...(f.elements.affiliate?{affiliateBp:cents(val(f,'affiliate'))}:{})}});
+    else if(type==='moderate')await api('/admin/products/'+id+'/status',{method:'PUT',body:{status:val(f,'status'),...(f.elements.affiliate?{affiliateBp:cents(val(f,'affiliate'))}:{}),...(f.elements.team?{teamBp:cents(val(f,'team'))}:{})}});
     else if(type==='user')await api('/admin/users/'+id,{method:'PUT',body:{status:val(f,'status'),role:val(f,'role')}});
     else if(type==='payout')await api('/admin/commissions/'+id+'/payout',{method:'POST',body:{amountCents:cents(val(f,'amount')),reference:val(f,'reference')}});
     else if(type==='manual-confirm')await api('/admin/orders/'+id,{method:'PUT',body:{action:'confirm',totalCents:cents(val(f,'amount')),reference:val(f,'reference')}});
@@ -793,7 +826,7 @@ document.addEventListener('scroll',event=>{
 document.addEventListener('submit',event=>{
   if(!event.target.matches('[data-store-search]'))return;
   event.preventDefault();
-  showStoreResults();
+  showStoreResults();track('searches');
 });
 document.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&document.querySelector('.sidebar.open'))toggleMenu(false);
@@ -811,7 +844,7 @@ async function boot(){
     if(sharedProduct&&['','#explorar'].includes(location.hash)&&/^[\w-]{1,128}$/.test(sharedProduct)){
       history.replaceState(history.state,'',`#${productRoute(sharedProduct)}`);
     }
-    const result=await api('/bootstrap',{anonymous:true});state.configured=result.configured;state.cfg=result.settings;state.commerce=result.commerce||{};state.version=result.version||'0.2.0';
+    const result=await api('/bootstrap',{anonymous:true});state.configured=result.configured;state.cfg=result.settings;state.commerce=result.commerce||{};state.version=result.version||'0.3.0';
     if(state.configured){state.auth=getAuth(initializeApp(result.firebase));state.auth.languageCode='pt-BR';onAuthStateChanged(state.auth,async user=>{
       try{if(user){await loadMe();if(state.user.isAdmin&&!sessionStorage.getItem('sam.mode'))state.mode='admin';modal.close();if(state.signingUp&&!state.user.completed)location.hash='perfil';else if(admin()&&(adminApp()||(!location.hash||location.hash==='#explorar')))location.hash='central';state.signingUp=false;await route();await poll();const returned=state.pendingNativeOrder||new URLSearchParams(location.search).get('order');if(returned&&!state.openedReturnOrder){state.openedReturnOrder=true;state.pendingNativeOrder='';await orderDialog(returned);}if(isNative())window.SamNative.webReady();}
         else{state.user=null;state.mode='user';state.notifications=[];state.notificationInitialized=false;await route();if(isNative())window.SamNative.webReady();}}
@@ -821,3 +854,10 @@ async function boot(){
   }catch(e){state.bootError=e.message;app.innerHTML=`<main class="startup"><img src="/logo.svg" width="64" height="64" alt=""><h1>A central ainda não respondeu</h1><p>${esc(e.message)}</p>${button('Tentar novamente','reload')}<p class="gap-top">Abra o projeto pelo servidor de desenvolvimento ou pela URL publicada na Netlify.</p></main>`;document.querySelector('[data-action=reload]')?.addEventListener('click',()=>location.reload());}
 }
 boot();
+
+const tracked=new Map();
+function track(type,productId=''){if(!state.cfg.analyticsEnabled||!state.user?.analyticsConsent)return;const k=type+':'+productId+':'+filters.category,t=Date.now();if(t-(tracked.get(k)||0)<30000)return;tracked.set(k,t);api('/analytics',{method:'POST',body:{type,productId,category:filters.category}}).catch(()=>{});}
+document.addEventListener('change',e=>{const f=e.target.closest('form');if(f?.dataset.form==='product'&&e.target.name==='category'){f.querySelector('#product-specs').innerHTML=specInputs(val(f,'category'),state.cfg);}if(f?.dataset.form==='product'||f?.id==='quote-form')refreshQuote(f);});
+document.addEventListener('input',e=>{const f=e.target.closest('form');if((f?.dataset.form==='product'||f?.id==='quote-form')&&['price','minimum'].includes(e.target.name))refreshQuote(f);});
+function refreshQuote(f){const node=f.querySelector('[data-price-advice]');if(!node)return;try{node.innerHTML=quoteHtml(state.cfg,val(f,'category'),cents(val(f,'price')||'0'),cents(val(f,'minimum')||'0'));}catch{node.textContent='Confira o valor informado.';}}
+modal.addEventListener('close',()=>{if(!modal.open)modal.innerHTML='';});
