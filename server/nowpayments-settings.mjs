@@ -77,10 +77,10 @@ export class NowPaymentsSettings {
     const result={credentialRevision:current.revision,checkedAt:now()};
     try{
       const gateway=await this.gateway(current.credentialId);
-      await gateway.check();
+      const coinCount=await gateway.check();
       Object.assign(result,{
-        authenticated:true,checks:[{name:'Chave de API e moedas habilitadas',ok:true}],
-        scope:'A chave da API foi aceita. O segredo IPN será conferido quando chegar uma notificação assinada.',
+        authenticated:true,coinCount,checks:[{name:'Chave de API e catálogo de moedas habilitadas',ok:true}],
+        scope:'A chave da API foi aceita e '+coinCount+' moeda(s) estão disponíveis no checkout. O segredo IPN será conferido quando chegar uma notificação assinada.',
       });
     }catch(error){
       Object.assign(result,{

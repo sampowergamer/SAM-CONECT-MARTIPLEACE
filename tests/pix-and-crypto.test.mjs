@@ -71,6 +71,7 @@ function harness(){
       const path=new URL(url).pathname;
       assert.equal(new URL(url).hostname,'api.nowpayments.io');
       if(path==='/v1/merchant/coins')return Response.json({currencies:['btc','ltc']});
+        if(path==='/v1/full-currencies')return Response.json({currencies:[{code:'btc',name:'Bitcoin',network:'btc',enable:true},{code:'ltc',name:'Litecoin',network:'ltc',enable:true}]});
       if(path==='/v1/invoice'){
         const raw=JSON.parse(options.body);
         calls.push(raw);

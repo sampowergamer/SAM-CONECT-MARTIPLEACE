@@ -1,4 +1,4 @@
-import {NowPaymentsSDK} from '@nowpaymentsio/nowpayments-sdk-nodejs';
+import {NowPaymentsSDK,normalizeCurrencies} from '@nowpaymentsio/nowpayments-sdk-nodejs';
 import {AppError,assert} from './domain.mjs';
 
 export const cryptoCode=value=>typeof value==='string'&&/^[a-z0-9]{2,30}$/.test(value)?value:'';
@@ -36,22 +36,41 @@ export class NowPayments {
     });
     return this.client;
   }
+  // A lista do comerciante representa as moedas marcadas na conta. A lista
+  // geral não é autorização da conta; jamais usar moedas não marcadas.
   async check(){
-    try{
-      const coins=await this.api().getMerchantCurrencies();
-      assert(coins.length,409,'NOW_CURRENCIES','Ative pelo menos uma moeda no painel NOWPayments.');
-    }catch(error){
-      if(error instanceof AppError)throw error;
-      throw new AppError(502,'NOW_CONNECTION','A NOWPayments não aceitou a consulta. Confira a chave e as moedas habilitadas.');
-    }
+    const coins=await this.currencies();
+    return coins.length;
   }
   async currencies(){
-    try{
-      const merchant=await this.api().getMerchantCurrencies(), available=await this.api().getAvailableCurrencies();
-      const detail=new Map(available.map(c=>[c.code,c]));
-      return [...new Map(merchant.map(c=>[c.code,c])).values()].filter(c=>cryptoCode(c.code)&&detail.has(c.code)&&c.enable!==false)
-        .map(c=>{const d=detail.get(c.code);return {code:c.code,name:String(d.name||c.name||c.code).slice(0,100),network:String(d.network||c.network||c.code).slice(0,80),requiresMemo:d.extra_id_exists===true||c.extra_id_exists===true};}).sort((a,b)=>a.code.localeCompare(b.code));
-    }catch{throw new AppError(502,'NOW_CONNECTION','Não foi possível consultar as moedas habilitadas na NOWPayments.');}
+    const api=this.api();
+    let merchant;
+    try{merchant=await api.getMerchantCurrencies();}
+    catch{throw new AppError(502,'NOW_MERCHANT_COINS','Não foi possível consultar as moedas da conta NOWPayments. Confira a API Key, a conexão e eventuais restrições do provedor.');}
+    const selected=new Map(merchant.filter(c=>cryptoCode(c.code)&&c.enable!==false).map(c=>[c.code,c]));
+    assert(selected.size,409,'NOW_CURRENCIES','A API Key cadastrada não retornou moedas habilitadas. Confira se ela pertence à mesma conta das configurações Coins.');
+    // O SDK exclui inclusive registros cujo campo enable não foi informado.
+    // Consulte sem esse filtro e descarte somente a desativação explícita.
+    let full=[],detailFailed=false;
+    try{full=await api.getAvailableCurrencies({onlyEnabled:false});}catch{detailFailed=true;}
+    const detail=new Map(full.filter(c=>cryptoCode(c.code)).map(c=>[c.code,c]));
+    const missing=[...selected.keys()].filter(c=>!detail.has(c));
+    let eligible=new Set(),fallbackFailed=false;
+    if(missing.length){
+      try{
+        // /currencies devolve as moedas de pagamento disponíveis para a
+        // configuração de carteiras desta conta (não cria cobranças).
+        eligible=new Set(normalizeCurrencies(await api.raw.getCurrencies()).filter(c=>cryptoCode(c.code)&&c.enable!==false).map(c=>c.code));
+      }catch{fallbackFailed=true;}
+    }
+    const coins=[...selected].filter(([code])=>detail.has(code)?detail.get(code).enable!==false:eligible.has(code))
+      .map(([code,c])=>{const d=detail.get(code)||{};return {code,name:String(d.name||c.name||code.toUpperCase()).slice(0,100),network:String(d.network||c.network||code).slice(0,80),networkKnown:Boolean(d.network||c.network),requiresMemo:d.extra_id_exists===true||c.extra_id_exists===true};})
+      .sort((a,b)=>a.code.localeCompare(b.code));
+    if(!coins.length){
+      if(detailFailed&&fallbackFailed||missing.length&&fallbackFailed)throw new AppError(502,'NOW_CATALOG','A conta tem moedas habilitadas, mas a NOWPayments não retornou o catálogo de pagamento. Tente atualizar; se persistir, confira a carteira de recebimento e o teste de conexão.');
+      throw new AppError(409,'NOW_AVAILABLE','A conta retornou moedas habilitadas, mas nenhuma está disponível para pagamento neste momento. Confira a carteira de recebimento na NOWPayments.');
+    }
+    return coins;
   }
   async createEmbedded(order,currency){
     let payment;
@@ -126,7 +145,7 @@ export class NowPayments {
       if(currency)financial.fee={currency,...Object.fromEntries(['depositFee','withdrawalFee','serviceFee','deposit_fee','withdrawal_fee','service_fee'].filter(k=>fee[k]!==null&&fee[k]!==undefined&&Number.isFinite(Number(fee[k]))&&Number(fee[k])>=0).map(k=>[k,decimalString(fee[k])]))};
     }
     const instructions=order.cryptoEmbedded&&!expiredPartial&&typeof payment.pay_address==='string'&&/^[!-~]{3,255}$/.test(payment.pay_address)&&(!order.nowRequiresMemo||!!payment.payin_extra_id)&&Number.isFinite(amount)&&amount>0
-      ?{address:payment.pay_address,amount:decimalString(payment.pay_amount),currency:payment.pay_currency,network:String(payment.network||order.nowPayNetwork||payment.pay_currency).slice(0,80),memo:typeof payment.payin_extra_id==='string'?payment.payin_extra_id.slice(0,200):'',expiresAt:payment.expiration_estimate_date||payment.valid_until||null,actuallyPaid:Number.isFinite(paid)&&paid>0?decimalString(payment.actually_paid):'0'}:null;
+      ?{address:payment.pay_address,amount:decimalString(payment.pay_amount),currency:payment.pay_currency,network:String(payment.network||order.nowPayNetwork||payment.pay_currency).slice(0,80),networkKnown:Boolean(payment.network||order.nowPayNetwork&&order.nowPayNetworkKnown!==false),memo:typeof payment.payin_extra_id==='string'?payment.payin_extra_id.slice(0,200):'',expiresAt:payment.expiration_estimate_date||payment.valid_until||null,actuallyPaid:Number.isFinite(paid)&&paid>0?decimalString(payment.actually_paid):'0'}:null;
     return {
       id,external_reference:order.id,currency_id:'BRL',transaction_amount:order.totalCents/100,
       collector_id:order.collectorId,live_mode:true,payment_type_id:'crypto',

@@ -30,12 +30,28 @@ async function submitCrypto(currency){
 }
 function cryptoForm(data){
  $('payment-heading').textContent='Pagar com criptomoedas';
- message('Escolha a moeda e a rede da sua carteira. O valor exato será calculado pela NOWPayments.');
- if(!data.currencies?.length){message('Nenhuma moeda está disponível nesta conta.');button('Atualizar',refresh);if(data.canCancel)button('Cancelar pedido',cancel,'ghost');return;}
+ if(!data.currencies?.length){
+  const messages={NOW_MERCHANT_COINS:'O provedor não respondeu à consulta de moedas. Tente atualizar.',NOW_CURRENCIES:'A conexão não retornou moedas habilitadas. Nossa equipe precisa conferir a integração.',NOW_CATALOG:'As moedas estão habilitadas, mas o provedor não disponibilizou o catálogo. Tente atualizar.',NOW_AVAILABLE:'Nenhuma moeda habilitada está disponível para este pagamento agora.',NOW_SETUP:'Integração em configuração. Tente novamente mais tarde.'};
+  message(messages[data.currencyIssue]||'A lista de moedas não está disponível neste momento. Atualize ou escolha outra forma de pagamento.');
+  button('Atualizar moedas',refresh);if(data.canCancel)button('Cancelar pedido',cancel,'ghost');return;
+ }
+ message(data.currencies.length+' moedas disponíveis. Escolha apenas a moeda/rede com que deseja pagar este pedido. Não é preciso cadastrar outra moeda.');
+ const searchLabel=node('label','Pesquisar moeda','crypto-label'),search=node('input','','crypto-select');search.id='crypto-search';searchLabel.htmlFor=search.id;search.type='search';search.placeholder='Bitcoin, USDT, ETH…';
  const label=node('label','Moeda e rede','crypto-label'),select=node('select','','crypto-select');select.id='crypto-currency';label.htmlFor=select.id;
- for(const c of data.currencies){const option=node('option',c.code.toUpperCase()+' · '+c.name+' · Rede '+c.network.toUpperCase());option.value=c.code;select.append(option);}
- $('details').append(label,select,node('p','Não envie valores para endereços de outras redes. Use somente a cobrança gerada neste pedido.','instructions'));
- button('Gerar pagamento em cripto',()=>submitCrypto(select.value),'');if(data.canCancel)button('Cancelar pedido',cancel,'ghost');
+ const submit=button('Gerar pagamento em cripto',()=>{if(select.value)submitCrypto(select.value);},'');submit.disabled=true;
+ function filter(){
+  const previous=select.value,term=search.value.trim().toLowerCase();
+  select.replaceChildren();const placeholder=node('option','Selecione uma moeda');placeholder.value='';placeholder.disabled=true;placeholder.selected=true;select.append(placeholder);
+  for(const c of data.currencies){
+   if(![c.code,c.name,c.network].join(' ').toLowerCase().includes(term))continue;
+   const option=node('option',c.code.toUpperCase()+' · '+c.name+(c.networkKnown!==false?' · Rede '+c.network.toUpperCase():' · Rede informada na cobrança'));option.value=c.code;select.append(option);
+  }
+  if([...select.options].some(o=>o.value===previous))select.value=previous;
+  submit.disabled=!select.value;
+ }
+ search.addEventListener('input',filter);select.addEventListener('change',()=>{submit.disabled=!select.value;});filter();
+ $('details').append(searchLabel,search,label,select,node('p','Não envie valores para endereços de outras redes. Use somente a cobrança gerada neste pedido.','instructions'));
+ if(data.canCancel)button('Cancelar pedido',cancel,'ghost');
 }
 function cryptoDetails(data){
  const c=data.crypto;if(!c){if(data.status==='pending'&&!data.review)$('details').append(node('p','Aguarde as instruções da cobrança e consulte novamente. Não envie para um endereço anterior.','instructions'));return;}
@@ -44,6 +60,7 @@ function cryptoDetails(data){
   details.append(node('p','Valor identificado até agora: '+c.actuallyPaid+' '+c.currency.toUpperCase()+'. Aguarde a conferência da plataforma. Não envie novamente o valor integral.','instructions'));return;
  }
  if(c.expiresAt&&Date.parse(c.expiresAt)<=Date.now()){details.append(node('p','A cotação informada expirou. Não envie para este endereço antes de consultar o pedido.','instructions'));return;}
+ if(c.networkKnown===false){details.append(node('p','O provedor ainda não informou a rede de transferência. Não envie valores até confirmar a rede com o atendimento.','instructions'));return;}
  const amount=c.amount+' '+c.currency.toUpperCase();
  details.append(node('p','Envie o valor exato na rede informada. Transferências em rede errada podem ser irreversíveis.','instructions'),node('p','Rede: '+c.network.toUpperCase(),'crypto-label'),node('p','Valor a enviar','crypto-label'),node('div',amount,'code'),node('p','Endereço de recebimento','crypto-label'),node('div',c.address,'code'));
  button('Copiar valor',e=>copy(c.amount,e));button('Copiar endereço',e=>copy(c.address,e),'');
@@ -72,6 +89,11 @@ async function render(data){snapshot=data;await cleanup();error();$('details').r
  if(status==='paid'){message('Pagamento confirmado. Obrigado pela sua compra!','success');button('Ver meus pedidos',backToOrder,'');return;}
  const statusText={rejected:'Pagamento não aprovado. Confira seus pedidos antes de fazer uma nova compra.',cancelled:'Pedido cancelado.',refunded:'Pagamento estornado.',partially_refunded:'Pagamento parcialmente estornado.',charged_back:'Pagamento em contestação.',disputed:'Pagamento em revisão.'};
  if(statusText[status]){message(statusText[status]);button('Ver meus pedidos',backToOrder,'');return;}
+ if(data.provider==='nowpayments'&&status==='awaiting_checkout'&&!data.review&&data.currencyIssue){
+  const reason={NOW_MAINTENANCE:'O marketplace está em manutenção.',NOW_DISABLED:'O pagamento em criptomoedas está desativado pela administração.',NOW_CENTRAL:'O recebimento central em criptomoedas está desativado para este anúncio.',NOW_SETUP:'A integração de criptomoedas ainda não está configurada.',CONFIG_CHANGED:'A conexão de criptomoedas mudou após este pedido. Se ainda não houve pagamento, cancele e abra um novo pedido.'};
+  message(reason[data.currencyIssue]||'Pagamento indisponível. Consulte a administração.','pending');
+  if(data.canCancel)button('Cancelar pedido',cancel,'ghost');button('Consultar novamente',refresh);button('Voltar aos pedidos',backToOrder,'ghost');return;
+ }
  message(data.review?'O pagamento está em análise. Não faça outro pagamento para este pedido.':status==='awaiting_checkout'?'O pagamento não está disponível no momento.':'Aguardando confirmação do pagamento.','pending');
  if(data.provider==='nowpayments')cryptoDetails(data);
  const p=data.payment;

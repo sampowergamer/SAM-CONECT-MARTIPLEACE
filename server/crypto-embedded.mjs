@@ -15,10 +15,20 @@ export class CryptoEmbedded {
     const connection=await this.service.nowSettings.current();
     const canPay=order.paymentStatus==='awaiting_checkout'&&!order.embeddedAttemptId&&cfg.nowPaymentsEnabled
       &&(order.collectionMode!=='central'||cfg.centralCollection&&cfg.nowCentralCollection)&&connection.configured&&connection.credentialId===order.nowCredentialId&&!settings.maintenance;
-    let currencies=[];
-    if(canPay){try{currencies=await (await this.service.nowSettings.gateway(order.nowCredentialId)).currencies();}catch{currencies=[];}}
+    let currencies=[],currencyIssue='';
+    if(order.paymentStatus==='awaiting_checkout'&&!order.embeddedAttemptId&&!canPay){
+      if(settings.maintenance)currencyIssue='NOW_MAINTENANCE';
+      else if(!cfg.nowPaymentsEnabled)currencyIssue='NOW_DISABLED';
+      else if(order.collectionMode==='central'&&!(cfg.centralCollection&&cfg.nowCentralCollection))currencyIssue='NOW_CENTRAL';
+      else if(!connection.configured)currencyIssue='NOW_SETUP';
+      else if(connection.credentialId!==order.nowCredentialId)currencyIssue='CONFIG_CHANGED';
+    }
+    if(canPay){
+      try{currencies=await (await this.service.nowSettings.gateway(order.nowCredentialId)).currencies();}
+      catch(error){currencyIssue=error instanceof AppError?error.code:'NOW_CONNECTION';}
+    }
     return {id:order.id,title:order.productTitle,totalCents:order.totalCents,status:order.paymentStatus,client:order.client,brand:settings.brand,
-      provider:'nowpayments',methods:canPay?['crypto']:[],currencies,canPay,canCancel:order.paymentStatus==='awaiting_checkout'&&!order.embeddedAttemptId,
+      provider:'nowpayments',methods:canPay?['crypto']:[],currencies,currencyIssue,canPay,canCancel:order.paymentStatus==='awaiting_checkout'&&!order.embeddedAttemptId,
       review:!!order.checkoutError||!!order.cryptoReview||!!order.embeddedAttemptId&&!order.paymentId&&!order.nowDirectPaymentId,
       crypto:order.paymentStatus==='pending'?payment?.nowInstructions||null:null};
   }
@@ -47,7 +57,7 @@ export class CryptoEmbedded {
         const product=await tx.get('products',fresh.productId),seller=await tx.get('profiles',fresh.sellerId);
         assert(settings.marketplaceEnabled&&product?.status==='published'&&seller?.status==='active',409,'UNAVAILABLE','Anúncio indisponível.');
       }
-      const next={...fresh,embeddedAttemptId:attempt,nowPayCurrency:currency,nowPayNetwork:selected.network,nowRequiresMemo:selected.requiresMemo===true,updatedAt:now()};
+      const next={...fresh,embeddedAttemptId:attempt,nowPayCurrency:currency,nowPayNetwork:selected.network,nowPayNetworkKnown:selected.networkKnown!==false,nowRequiresMemo:selected.requiresMemo===true,updatedAt:now()};
       tx.set('orders',fresh.id,next);return next;
     });
     let pid;
@@ -58,7 +68,7 @@ export class CryptoEmbedded {
         const fresh=await tx.get('orders',order.id);
         if(fresh.embeddedAttemptId!==attempt||fresh.paymentId||fresh.nowDirectPaymentId)return;
         if(error instanceof AppError&&error.code==='NOW_DIRECT_REJECTED'){
-          const {embeddedAttemptId,nowPayCurrency,nowPayNetwork,nowRequiresMemo,...remaining}=fresh;
+          const {embeddedAttemptId,nowPayCurrency,nowPayNetwork,nowPayNetworkKnown,nowRequiresMemo,...remaining}=fresh;
           tx.set('orders',fresh.id,{...remaining,updatedAt:now()});
         }else tx.set('orders',fresh.id,{...fresh,checkoutError:true,updatedAt:now()});
       });

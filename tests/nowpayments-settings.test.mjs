@@ -30,6 +30,7 @@ function setup({useEnvironment=false}={}){
         const path=new URL(url).pathname;
         calls.push({path,apiKey:values.apiKey});
         if(path==='/v1/merchant/coins')return Response.json({currencies:['btc']});
+        if(path==='/v1/full-currencies')return Response.json({currencies:[{code:'btc',name:'Bitcoin',network:'btc',enable:true}]});
         if(path==='/v1/invoice'){
           const invoice=JSON.parse(req.body),invoiceId=String(12399991100+calls.length);
           return Response.json({id:invoiceId,order_id:invoice.order_id,price_amount:invoice.price_amount,price_currency:invoice.price_currency,
@@ -95,7 +96,8 @@ test('somente o proprietário com sessão recente cadastra credenciais e a API d
   assert(!JSON.stringify(metadata).includes(values.ipnSecret));
   const check=await (await request('/admin/integrations/nowpayments/test',{method:'POST',body:{}})).json();
   assert.equal(check.authenticated,true);
-  assert.deepEqual(calls,[{path:'/v1/merchant/coins',apiKey:values.apiKey}]);
+  assert.equal(check.coinCount,1);
+  assert.deepEqual(calls,[{path:'/v1/merchant/coins',apiKey:values.apiKey},{path:'/v1/full-currencies',apiKey:values.apiKey}]);
   assert.deepEqual(await store.get('privateIntegrations','mercadopago'),{...originalMp,id:'mercadopago'});
   await assert.rejects(create('checkout-before-enable'),{code:'PAYMENT_METHOD'});
   await enable();
