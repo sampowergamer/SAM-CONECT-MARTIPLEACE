@@ -20,11 +20,15 @@ function providerCurrencyList(response,fields){
 
 const paymentId=value=>/^\d{1,22}$/.test(String(value??''))?String(value):'';
 function decimalString(value){
-  const n=Number(value);if(!Number.isFinite(n)||n<0)return '';
-  const str=String(n);if(!str.includes('e'))return str;
-  const [mantissa,exponent]=str.split('e'),parts=mantissa.split('.'),digits=parts.join(''),pos=parts[0].length+Number(exponent);
-  if(pos<=0)return '0.'+'0'.repeat(-pos)+digits;
-  return pos>=digits.length?digits+'0'.repeat(pos-digits.length):digits.slice(0,pos)+'.'+digits.slice(pos);
+  const numeric=Number(value);if(!Number.isFinite(numeric)||numeric<0)return '';
+  const raw=typeof value==='string'?value.trim():String(numeric);
+  const parts=raw.match(/^([0-9]{1,100})(?:\.([0-9]{1,100}))?(?:[eE]([+-]?[0-9]{1,3}))?$/);
+  if(!parts)return '';
+  const whole=parts[1],fraction=parts[2]||'',exponent=Number(parts[3]||0);
+  if(Math.abs(exponent)>100)return '';
+  const digits=whole+fraction,pos=whole.length+exponent;
+  const expanded=pos<=0?'0.'+'0'.repeat(-pos)+digits:pos>=digits.length?digits+'0'.repeat(pos-digits.length):digits.slice(0,pos)+'.'+digits.slice(pos);
+  return expanded.replace(/^0+(?=\d)/,'').replace(/(\.\d*?[1-9])0+$/,'$1').replace(/\.0+$/,'');
 }
 const rawStates=new Map([
   ['waiting','pending'],['confirming','pending'],['confirmed','pending'],['sending','pending'],
@@ -161,7 +165,7 @@ export class NowPayments {
       if(currency)financial.fee={currency,...Object.fromEntries(['depositFee','withdrawalFee','serviceFee','deposit_fee','withdrawal_fee','service_fee'].filter(k=>fee[k]!==null&&fee[k]!==undefined&&Number.isFinite(Number(fee[k]))&&Number(fee[k])>=0).map(k=>[k,decimalString(fee[k])]))};
     }
     const instructions=order.cryptoEmbedded&&!expiredPartial&&typeof payment.pay_address==='string'&&/^[!-~]{3,255}$/.test(payment.pay_address)&&(!order.nowRequiresMemo||!!payment.payin_extra_id)&&Number.isFinite(amount)&&amount>0
-      ?{address:payment.pay_address,amount:decimalString(payment.pay_amount),currency:payment.pay_currency,network:String(payment.network||order.nowPayNetwork||payment.pay_currency).slice(0,80),networkKnown:Boolean(payment.network||order.nowPayNetwork&&order.nowPayNetworkKnown!==false),memo:typeof payment.payin_extra_id==='string'?payment.payin_extra_id.slice(0,200):'',expiresAt:payment.expiration_estimate_date||payment.valid_until||null,actuallyPaid:Number.isFinite(paid)&&paid>0?decimalString(payment.actually_paid):'0'}:null;
+      ?{address:payment.pay_address,amount:decimalString(payment.pay_amount),providerStatus:payment.payment_status,currency:payment.pay_currency,network:String(payment.network||order.nowPayNetwork||payment.pay_currency).slice(0,80),networkKnown:Boolean(payment.network||order.nowPayNetwork&&order.nowPayNetworkKnown!==false),memo:typeof payment.payin_extra_id==='string'?payment.payin_extra_id.slice(0,200):'',expiresAt:payment.expiration_estimate_date||payment.valid_until||null,actuallyPaid:Number.isFinite(paid)&&paid>0?decimalString(payment.actually_paid):'0'}:null;
     return {
       id,external_reference:order.id,currency_id:'BRL',transaction_amount:order.totalCents/100,
       collector_id:order.collectorId,live_mode:true,payment_type_id:'crypto',

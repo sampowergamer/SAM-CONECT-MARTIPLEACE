@@ -330,3 +330,35 @@
   .store-profile-header .store-avatar { width: 48px; height: 48px; }
   .store-profile-form .panel { padding: 16px; }
 }
+
+/* SAM Checkout: a identidade do marketplace, com resumo escuro e pagamento claro. */
+.checkout-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.checkout-safe{display:inline-flex;gap:6px;align-items:center;font-size:.8rem;font-weight:700;color:#247356;background:#e5f3ee;padding:8px 11px;border-radius:999px}
+.checkout-safe svg{width:18px;height:18px}
+.sam-checkout-review .panel{border-radius:23px;padding:24px;box-shadow:0 12px 35px #182a4010}
+.sam-checkout-review .checkout-summary{background:linear-gradient(145deg,#2b435e,#192b43 75%);border:1px solid #2b415b;color:#fff}
+.sam-checkout-review h2{display:flex;align-items:center;gap:10px;font-size:1.15rem;letter-spacing:-.3px;margin:0 0 16px}
+.checkout-section-icon{display:grid;place-items:center;width:40px;height:40px;flex:none;border-radius:12px;background:#feecea;color:#bd3731}
+.checkout-section-icon svg{width:21px;height:21px}
+.checkout-summary .checkout-section-icon{background:#ffffff16;color:#e6eef9}
+.checkout-item{display:flex;align-items:center;gap:14px;padding:8px 0 18px;min-width:0}
+.checkout-product-photo{width:92px;height:92px;border-radius:14px;background:#ffffff15;display:grid;place-items:center;flex:none;overflow:hidden;color:#dce8fa}
+.checkout-product-photo img{width:100%;height:100%;object-fit:cover}
+.checkout-product-photo svg{width:32px;height:32px}
+.checkout-item-info{display:grid;gap:5px;min-width:0}
+.checkout-item-info strong{font-size:1.03rem;color:#fff;overflow-wrap:anywhere}
+.checkout-item-info small,.checkout-item-info span{color:#c5d3e3;font-size:.86rem}
+.sam-checkout-review .checkout-total{border-top:1px solid #ffffff23;padding-top:19px;margin-top:0;align-items:center}
+.sam-checkout-review .checkout-total span{color:#d1dceb}
+.sam-checkout-review .checkout-total strong{color:white;font-size:clamp(1.25rem,2.6vw,1.8rem);letter-spacing:-.6px}
+.checkout-summary-note{display:flex;align-items:center;gap:8px;color:#c9e9df;background:#ffffff12;border-radius:12px;padding:12px;margin-top:18px;font-size:.8rem;line-height:1.45}
+.checkout-summary-note svg{width:19px;height:19px;flex:none}
+.sam-checkout-review .checkout-option{padding:14px;border-radius:14px;align-items:center;transition:border-color .18s,background .18s}
+.sam-checkout-review .checkout-option:has(input:checked){border-color:#da675e;background:#fff2ef;box-shadow:0 0 0 1px #da675e}
+.sam-checkout-review .checkout-option input{margin:0;flex:none}
+.checkout-method-symbol{width:42px;height:42px;display:grid;place-items:center;background:#eef3f8;color:#284762;border:1px solid #dce5ed;border-radius:12px;flex:none}
+.checkout-method-symbol svg{width:22px;height:22px}
+.sam-checkout-review .checkout-provider{overflow-wrap:anywhere}
+.sam-checkout-review .payment-marks{gap:7px;margin-top:6px}
+@media(max-width:650px){.sam-checkout-review .panel{padding:17px;border-radius:18px}.checkout-product-photo{width:68px;height:68px}.checkout-item{gap:10px}.checkout-summary-note{margin-top:12px}.checkout-method-symbol{width:36px;height:36px}.sam-checkout-review .checkout-option{padding:11px;gap:8px}.checkout-heading h1{margin-bottom:5px}.checkout-safe{font-size:.72rem}}
+@media(prefers-reduced-motion:reduce){.sam-checkout-review .checkout-option{transition:none}}

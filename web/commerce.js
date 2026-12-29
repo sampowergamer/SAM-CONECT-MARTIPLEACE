@@ -1,3 +1,4 @@
+import {listingPhoto} from '../shared/checkout-photo.mjs';
 import {optionalListingStock} from '../shared/inventory.mjs';
 import {badge,button,check,date,decimal,empty,esc,field,icon,money,select,title} from './ui.js';
 
@@ -26,23 +27,25 @@ function paymentMarks(methods){
 export function checkoutReview({item,options,kind,user,brand}){
   const product=kind==='product';
   const back=product?`produto/${encodeURIComponent(item.id)}`:'promocoes';
-  const amount=item.priceCents;
+  const amount=item.priceCents,photo=product?listingPhoto(item):'';
   return `<a class="store-back" href="#${back}">${icon('chevron-left')}Voltar</a>
-    <div class="checkout-heading"><h1>Checkout ${esc(brand||'SAM CONECTA')}</h1><p>Confira o total e escolha como pagar.</p></div>
-    <div class="commerce-checkout">
+    <div class="checkout-heading"><div><h1>Checkout ${esc(brand||'SAM CONECTA')}</h1><p>Confira o pedido e escolha como pagar.</p></div><span class="checkout-safe">${icon('shield')} Pagamento seguro</span></div>
+    <div class="commerce-checkout sam-checkout-review">
       <section class="panel checkout-summary" aria-label="Resumo do pedido">
-        <h2>Resumo</h2>
-        <div class="checkout-line"><span>${esc(item.title)}</span><strong>${money(amount)}</strong></div>
+        <h2><span class="checkout-section-icon">${icon('bag')}</span> Seu pedido</h2>
+        <div class="checkout-item"><div class="checkout-product-photo">${photo?`<img src="${esc(photo)}" alt="Foto do produto" referrerpolicy="no-referrer">`:icon(product?'package':'trend')}</div><div class="checkout-item-info"><strong>${esc(item.title)}</strong>
         ${product?(optionalListingStock(item)&&!(item.stock>1)?'':'<small>1 unidade</small>'):`<small>Até ${slotCount(item.slots)} em destaque por ${duration(item.days)} cada, a partir da ativação no ADM.</small>`}
+        <span>${money(amount)}</span></div></div>
         <div class="checkout-total"><span>Total em reais</span><strong>${money(amount)}</strong></div>
+        <div class="checkout-summary-note">${icon('shield')} Acompanhe a confirmação em Meus pedidos.</div>
       </section>
       <section class="panel checkout-methods" aria-labelledby="checkout-methods-title">
-        <h2 id="checkout-methods-title">Formas de pagamento</h2>
+        <h2 id="checkout-methods-title"><span class="checkout-section-icon">${icon('wallet')}</span> Formas de pagamento</h2>
         ${options.length?`<form data-form="commerce-checkout" data-kind="${kind}" data-id="${esc(item.id)}" data-total="${amount}" data-revision="${item.revision||0}" data-key="${crypto.randomUUID().replace(/-/g,'')}">
           <fieldset class="checkout-options"><legend class="visually-hidden">Escolha a forma de pagamento</legend>
             ${options.map((option,index)=>`<label class="checkout-option">
               <input type="radio" name="method" data-collection="${esc(option.collectionMode||'standard')}" value="${esc(option.id)}" ${index===0?'checked':''} required>
-              <span class="checkout-option-label"><span class="checkout-provider">${esc(option.provider)} ${option.test?'· ambiente de teste':''}</span>
+              <span class="checkout-method-symbol">${icon(option.methods.includes('crypto')?'coin':option.methods.length===1&&option.methods[0]==='pix'?'pix':'wallet')}</span><span class="checkout-option-label"><span class="checkout-provider">${esc(option.provider)} ${option.test?'· ambiente de teste':''}</span>
                 ${option.collectionMode==='central'?'<small>Recebido pela SAM CONECTA, com repasse ao vendedor.</small>':''}<span class="payment-marks">${option.methods.length?paymentMarks(option.methods):'Confira os meios disponíveis para o pedido.'}</span></span>
             </label>`).join('')}
           </fieldset>

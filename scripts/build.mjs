@@ -40,5 +40,5 @@ console.log('Compatibilidade Firebase/Netlify verificada sem alterar a verificac
 
 await rm('dist',{recursive:true,force:true}); await mkdir('dist',{recursive:true});
 await cp('web','dist',{recursive:true});
-await build({entryPoints:['web/app.js','web/mobile-auth.js'],bundle:true,outdir:'dist',format:'esm',minify:true,target:'es2022'});
+await build({entryPoints:['web/app.js','web/mobile-auth.js','web/pagar.js'],bundle:true,outdir:'dist',format:'esm',minify:true,target:'es2022'});
 console.log('Web compilado. Nenhuma credencial privada é incorporada ao cliente.');

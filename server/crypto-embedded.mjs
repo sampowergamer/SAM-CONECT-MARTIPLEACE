@@ -1,3 +1,4 @@
+import {orderPhoto} from './order-photo.mjs';
 import {randomUUID} from 'node:crypto';
 import {AppError,assert,hash,integer,key,now,ready,text} from './domain.mjs';
 import {cryptoCode} from './nowpayments.mjs';
@@ -27,7 +28,7 @@ export class CryptoEmbedded {
       try{currencies=await (await this.service.nowSettings.gateway(order.nowCredentialId)).currencies();}
       catch(error){currencyIssue=error instanceof AppError?error.code:'NOW_CONNECTION';}
     }
-    return {id:order.id,title:order.productTitle,totalCents:order.totalCents,status:order.paymentStatus,client:order.client,brand:settings.brand,
+    return {id:order.id,title:order.productTitle,productImage:await orderPhoto(this.store,order),kind:order.kind||'product',totalCents:order.totalCents,status:order.paymentStatus,client:order.client,brand:settings.brand,
       provider:'nowpayments',methods:canPay?['crypto']:[],currencies,currencyIssue,canPay,canCancel:order.paymentStatus==='awaiting_checkout'&&!order.embeddedAttemptId,
       review:!!order.checkoutError||!!order.cryptoReview||!!order.embeddedAttemptId&&!order.paymentId&&!order.nowDirectPaymentId,
       crypto:order.paymentStatus==='pending'?payment?.nowInstructions||null:null};

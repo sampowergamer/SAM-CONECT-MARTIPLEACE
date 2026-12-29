@@ -1,4 +1,4 @@
-# SAM CONECTA · versão web 0.3.3
+# SAM CONECTA · versão web 0.3.4
 
 Marketplace em português com vendedores, afiliados, painel web principal e dois aplicativos Android conectados ao mesmo servidor. Nome inicial editável pelo proprietário.
 
@@ -85,3 +85,5 @@ A versão 0.1.9 inclui checkout próprio e conciliação do Mercado Pago. [Guia 
 **Versão 0.3.2:** decodificação da resposta real `selectedCurrencies` da NOWPayments com moedas em maiúsculas, mantendo compatibilidade com `currencies`. [Instruções da correção](docs/NOWPAYMENTS-0.3.2.md).
 
 **Versão 0.3.3:** quantidade opcional em anúncios de veículos e imóveis. Um novo anúncio sem quantidade usa uma disponibilidade interna de 1; editar sem quantidade mantém o estoque anterior, inclusive 0. Demais categorias mantêm quantidade obrigatória. Não altera as configurações de pagamento e não libera reservas existentes indevidamente.
+
+**Versão 0.3.4:** Checkout SAM com identidade própria, foto do produto, QR Code gerado localmente, abertura de carteiras compatíveis, seleção de rede, consulta e cancelamento seguro. [Guia da atualização](docs/CHECKOUT-0.3.4.md).

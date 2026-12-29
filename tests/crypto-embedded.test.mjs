@@ -56,7 +56,7 @@ test('cripto dentro do SAM: moeda habilitada, token privado, preço do servidor,
  const trials=await Promise.allSettled([service.cryptoEmbedded.pay(order,buyer,{currency:'usdttrc20',amount:1,address:'malicious'}),service.cryptoEmbedded.pay(order,buyer,{currency:'usdttrc20'})]);
  assert.equal(trials.filter(x=>x.status==='fulfilled').length,1);assert.equal(requests.length,1);
  const payload=requests[0];assert.equal(payload.price_amount,100);assert.equal(payload.price_currency,'brl');assert.equal(payload.is_fee_paid_by_user,false);assert.equal(payload.order_id,id);assert.equal(payload.payout_address,undefined);
- const result=trials.find(x=>x.status==='fulfilled').value;assert.equal(result.status,'pending');assert.equal(result.crypto.address,'fixture-address-abc123');assert.equal(result.crypto.memo,'1234');
+ const result=trials.find(x=>x.status==='fulfilled').value;assert.equal(result.status,'pending');assert.equal(result.crypto.address,'fixture-address-abc123');assert.equal(result.crypto.memo,'1234');assert.equal(result.crypto.providerStatus,'waiting');
  const event={order_id:id,payment_id:'123456789'};
  const hook=signature=>handle(new Request(config.APP_URL+'/api/webhooks/nowpayments',{method:'POST',headers:{'content-type':'application/json','x-nowpayments-sig':signature},body:JSON.stringify(event)}));
  update({payment_status:'partially_paid',actually_paid:5,updated_at:'2026-12-28T21:01:00Z'});
@@ -104,4 +104,18 @@ test('pagamento parcialmente recebido e expirado continua em revisão, sem liber
  update({payment_status:'expired',actually_paid:1,updated_at:'2026-12-28T21:06:00Z'});
  const result=await service.cryptoEmbedded.read(await store.get('orders',id),buyer);
  assert.equal(result.status,'pending');assert.equal(result.review,true);assert.equal(result.crypto,null);assert.equal((await store.get('products',product.id)).stock,4);
+});
+test('cancelamento antes de gerar cripto devolve reserva; cobrança gerada não pode ser cancelada localmente',async()=>{
+ const {service,store,buyer}=setup();await service.commerce.saveSettings(owner,switches);
+ const first=await newOrder(service,buyer,'owner_offer','cancel-before');
+ const before=await store.get('orders',first.id);
+ assert.equal((await service.cryptoEmbedded.view(before,buyer)).canCancel,true);
+ const previousStock=(await store.get('products','owner_offer')).stock;
+ await service.embedded.cancel(before,buyer);
+ assert.equal((await store.get('products','owner_offer')).stock,previousStock+1);
+ await assert.rejects(service.embedded.cancel(before,buyer),{code:'PAYMENT_STARTED'});
+ const second=await newOrder(service,buyer,'owner_offer','cancel-after');
+ const generated=await service.cryptoEmbedded.pay(await store.get('orders',second.id),buyer,{currency:'btc'});
+ assert.equal(generated.canCancel,false);
+ await assert.rejects(service.embedded.cancel(await store.get('orders',second.id),buyer),{code:'PAYMENT_STARTED'});
 });

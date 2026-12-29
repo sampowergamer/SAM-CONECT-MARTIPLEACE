@@ -1,3 +1,4 @@
+import {orderPhoto} from './order-photo.mjs';
 import {hydrateProfile} from './market-operations.mjs';
 import {randomUUID} from 'node:crypto';
 import {AppError,assert,boolean,hash,id,integer,key,now,ready,text} from './domain.mjs';
@@ -165,7 +166,7 @@ export class MpEmbedded {
     const publicSettings=await this.service.settings();
     const canPay=order.paymentStatus==='awaiting_checkout'&&!order.embeddedAttemptId&&c.enabled&&c.configured&&c.revision===order.embeddedRevision&&publicSettings.paymentsEnabled&&this.service.env.PAYMENTS_ENABLED==='true';
     const methods=canPay?embeddedMethods(cfg):[];
-    return {id:order.id,title:order.productTitle,totalCents:order.totalCents,status:order.paymentStatus,client:order.client,
+    return {id:order.id,title:order.productTitle,productImage:await orderPhoto(this.store,order),kind:order.kind||'product',totalCents:order.totalCents,status:order.paymentStatus,client:order.client,
       brand:publicSettings.brand,email:buyer?.email||'',canPay:canPay&&methods.length>0,canCancel:order.paymentStatus==='awaiting_checkout'&&!order.embeddedAttemptId,
       publicKey:c.configured&&c.accountId===order.collectorId?c.publicKey:'',
       methods,review:!!order.checkoutError||!!order.embeddedAttemptId&&!order.paymentId,

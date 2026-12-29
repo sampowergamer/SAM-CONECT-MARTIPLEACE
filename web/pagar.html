@@ -1,10 +1,23 @@
 <!doctype html>
-<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#fbf8f2"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>Pagamento | SAM CONECTA</title><link rel="icon" href="/logo.svg" type="image/svg+xml"><link rel="stylesheet" href="/pagar.css"></head>
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#142237"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>Pagamento | SAM CONECTA</title><link rel="icon" href="/logo.svg" type="image/svg+xml"><link rel="stylesheet" href="/pagar.css"></head>
 <body>
-<header class="top"><a class="brand" href="/#pedidos"><img src="/logo.svg" alt="" width="40" height="40"><strong id="brand">SAM CONECTA</strong></a><span class="secure">Pagamento seguro</span></header>
-<main class="checkout"><a class="back" id="back" href="/#pedidos" aria-label="Voltar aos pedidos">← Meus pedidos</a><h1>Finalizar pagamento</h1>
-<div class="layout">
-<aside class="summary panel"><h2>Resumo do pedido</h2><p id="product" class="product">Carregando pedido…</p><p class="order-id" id="order-id"></p><div class="total"><span>Total a pagar</span><strong id="total">—</strong></div><div class="trust"><span class="shield">✓</span><div><strong>Compra pelo SAM CONECTA</strong><small>Acompanhe a confirmação no seu pedido.</small></div></div></aside>
-<section class="panel payment" aria-labelledby="payment-heading"><h2 id="payment-heading">Como deseja pagar?</h2><div id="message" role="status" aria-live="polite">Carregando as opções de pagamento…</div><div id="details"></div><div id="sam-payment-brick" aria-label="Formulário seguro de pagamento"></div><div id="sam-status-brick"></div><div id="actions" class="actions"></div><div id="error" role="alert" hidden></div><p class="processor" id="processor">Transação processada com segurança pelo Mercado Pago. O SAM CONECTA não armazena os dados do seu cartão. A identificação do recebedor ou do processador pode aparecer no banco, boleto ou fatura.</p></section>
-</div></main><script type="module" src="/pagar.js"></script>
+<header class="top"><div class="top-inner"><a class="brand" href="/#pedidos"><img src="/logo.svg" alt="" width="42" height="42"><strong id="brand">SAM CONECTA</strong></a><span class="secure"><span data-icon="shield"></span> Checkout seguro</span></div></header>
+<main class="checkout">
+  <a class="back" id="back" href="/#pedidos"><span data-icon="chevron-left"></span> Meus pedidos</a>
+  <div class="checkout-heading"><h1>Finalizar compra</h1><p>Revise seu pedido e conclua o pagamento.</p></div>
+  <ol class="steps" aria-label="Etapas do checkout"><li class="done" data-step="1"><span data-icon="check"></span> Pedido</li><li class="current" data-step="2" aria-current="step"><span data-icon="wallet"></span> Pagamento</li><li data-step="3"><span data-icon="shield"></span> Confirmação</li></ol>
+  <div class="layout">
+    <aside class="summary panel" aria-labelledby="summary-heading"><div class="summary-heading"><span class="heading-icon" data-icon="bag"></span><h2 id="summary-heading">Seu pedido</h2></div>
+      <div class="product-line"><div class="product-photo" id="product-photo"><span data-icon="package"></span></div><div class="product-copy"><p id="product" class="product">Carregando pedido…</p><p class="order-id" id="order-id"></p></div></div>
+      <div class="total"><span>Total a pagar</span><strong id="total">—</strong><small>Valor do pedido em reais</small></div>
+      <div class="trust"><span class="shield" data-icon="shield"></span><div><strong>Compra na SAM CONECTA</strong><small>A confirmação fica disponível em Meus pedidos.</small></div></div>
+    </aside>
+    <section class="panel payment" aria-labelledby="payment-heading">
+      <div class="payment-heading"><span class="heading-icon" data-icon="wallet"></span><div><h2 id="payment-heading">Como deseja pagar?</h2><div id="message" role="status" aria-live="polite">Carregando as opções de pagamento…</div></div></div>
+      <div id="details"></div><div id="sam-payment-brick" aria-label="Formulário de pagamento"></div><div id="sam-status-brick"></div>
+      <div id="actions" class="actions"></div><div id="error" role="alert" hidden></div>
+      <div class="processor"><span data-icon="shield"></span><p id="processor">O pagamento será confirmado pelo processador.</p></div>
+    </section>
+  </div>
+</main><script type="module" src="/pagar.js"></script>
 </body></html>
