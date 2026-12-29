@@ -1,3 +1,4 @@
+import {stockIsOptional} from '../shared/inventory.mjs';
 import {createHash, createHmac, randomBytes, timingSafeEqual, createCipheriv, createDecipheriv} from 'node:crypto';
 
 export class AppError extends Error {
@@ -42,7 +43,10 @@ export function productInput(data,settings){
   assert(Array.isArray(gallery)&&gallery.length<=10,400,'IMAGE_LIMIT','Escolha até 10 fotos.');
   const images=gallery.map(image).filter(Boolean);
   const listingUrl=data.listingUrl===undefined?{}:{listingUrl:https(text(data.listingUrl,0,2048))};
-  return {title:text(data.title,3,120),description:text(data.description,10,6000),category,priceCents:integer(data.priceCents,100),affiliateRequested:data.affiliateRequested===true,images,saleMode:data.saleMode,stock:integer(data.stock,0,1000000),...listingUrl};
+  const stockOptional=stockIsOptional(category,settings.categoryRules?.find(rule=>rule.category===category)?.schema);
+  const omitted=data.stock===undefined||data.stock===null||data.stock==='';
+  const inventory=stockOptional&&omitted?{}:{stock:integer(data.stock,0,1000000)};
+  return {title:text(data.title,3,120),description:text(data.description,10,6000),category,priceCents:integer(data.priceCents,100),affiliateRequested:data.affiliateRequested===true,images,saleMode:data.saleMode,stockOptional,...inventory,...listingUrl};
 }
 export function splitMoney(total,feeBp,affiliateBp){
   integer(total,0);integer(feeBp,0,10000);integer(affiliateBp,0,10000);

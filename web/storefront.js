@@ -1,3 +1,4 @@
+import {optionalListingStock,stockLabel} from '../shared/inventory.mjs';
 import {specDisplay} from './operations.js';
 import {area, button, check, empty, esc, field, icon, money, pct} from './ui.js';
 
@@ -63,7 +64,7 @@ export function storefrontResults(products, options) {
   if (visible.length) {
     cards = `<div class="store-grid">${visible.map(product => `<article class="store-card">
       <a href="#${esc(productRoute(product.id))}">
-        <div class="store-card-image">${productImage(product)}${product.sponsored?'<span class="store-sponsored">Patrocinado</span>':''}${product.stock ? '' : '<span class="store-stock">Sem estoque</span>'}</div>
+        <div class="store-card-image">${productImage(product)}${product.sponsored?'<span class="store-sponsored">Patrocinado</span>':''}${product.stock ? '' : `<span class="store-stock">${optionalListingStock(product)?'Indisponível':'Sem estoque'}</span>`}</div>
         <div class="store-card-content">
           <span class="store-card-category">${esc(product.category)}</span>
           <h3>${esc(product.title)}</h3>
@@ -133,7 +134,7 @@ export function storefrontProduct(product, affiliatesEnabled) {
         <p class="store-product-price">${money(product.priceCents)}</p>
         <div class="store-product-facts">
           <span>${icon('wallet')}${manual ? 'Negociação com atendimento' : 'Pagamento online'}</span>
-          <span>${icon('package')}${product.stock ? `${Number(product.stock)} em estoque` : 'Sem estoque'}</span>
+          <span>${icon('package')}${stockLabel(product)}</span>
         </div>
         <div class="store-product-description"><h2>Sobre o anúncio</h2><p>${esc(product.description)}</p></div>${specDisplay(product.specifications)}
         <div class="store-purchase">

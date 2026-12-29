@@ -1,3 +1,4 @@
+import {stockIsOptional,stockLabel} from '../shared/inventory.mjs';
 import {ruleFor,specInputs,readSpecs,specDisplay,quote,quoteHtml,ruleRow,readRules,categoriesPage,workPage,bonusList,trendsPage,healthPage,businessPage,privacyPage,introHtml,teamLabel} from './operations.js';
 import {initializeApp} from 'firebase/app';
 import {getAuth,onAuthStateChanged,signInWithPopup,GoogleAuthProvider,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendPasswordResetEmail,sendEmailVerification,signOut,signInWithCustomToken} from 'firebase/auth';
@@ -185,7 +186,7 @@ async function catalogPage(moderation=false){
     + `<div class="catalog-tools"><div class="search">${icon('search')}<input class="input" id="product-search" placeholder="Buscar por produto ou descrição" aria-label="Buscar produtos"></div><select class="filter" id="category-filter" aria-label="Categoria"><option value="">Todas as categorias</option>${state.cfg.categories.map(c=>`<option>${esc(c)}</option>`).join('')}</select><span id="admin-catalog-count" class="tag">${products.length} produtos carregados</span></div><div id="product-results">${productCards(products,true)}</div>${moreListings(page.nextCursor,'more-catalog')}`;
 }
 function productCards(products,moderation=false){return products.length?`<div class="product-grid">${products.map(p=>`<article class="product-card">${p.image?`<img class="product-image" src="${esc(p.image)}" alt="${esc(p.title)}" loading="lazy">`:`<div class="product-image placeholder">${icon(p.category==='Imóveis'?'building':'package')}</div>`}<div class="product-body"><div class="row"><span class="product-category">${esc(p.category)}</span>${moderation?productBadge(p.status):''}</div><h3>${esc(p.title)}</h3><div class="product-price">${money(p.priceCents)}</div><div class="affiliate-tag">${p.affiliateBp&&state.cfg.affiliatesEnabled?`${icon('users')} Comissão de ${pct(p.affiliateBp)} por venda confirmada`:p.saleMode==='manual'?'Negociação acompanhada pela equipe':'Compra com pagamento online'}</div><div class="row"><button class="button secondary small" data-action="product" data-id="${esc(p.id)}">Ver detalhes</button>${moderation?`<button class="button secondary small" data-action="edit-product" data-id="${esc(p.id)}">Editar anúncio</button><button class="button small" data-action="moderate" data-id="${esc(p.id)}">Gerenciar</button>`:`<button class="button small" data-action="buy" data-id="${esc(p.id)}" ${!p.stock?'disabled':''}>${p.stock?p.saleMode==='manual'?'Tenho interesse':'Comprar':'Indisponível'}</button>`}</div></div></article>`).join('')}</div>`:empty('Seu catálogo está começando','Os produtos publicados aparecerão aqui, com categoria, preço e comissão.',state.user?button('Cadastrar meu primeiro produto','new-product'):button('Quero participar','login'));}
-function productDetail(p){dialog(p.title,`${productPhotos(p).length?`<div class="product-gallery">${productPhotos(p).map((url,index)=>`<img class="detail-image" src="${esc(url)}" alt="Foto ${index+1} de ${esc(p.title)}" loading="lazy">`).join('')}</div>`:''}<p class="gap-top">${esc(p.category)} · ${p.saleMode==='manual'?'Negociação assistida':'Pagamento online'}</p><div class="product-price">${money(p.priceCents)}</div><div class="description">${esc(p.description)}</div><p class="gap-top">Comissão de indicação: ${pct(p.affiliateBp)}. Disponibilidade: ${Number(p.stock)} unidade(s).</p><div class="dialog-actions">${state.cfg.affiliatesEnabled&&p.affiliateBp>0?`<button class="button secondary" data-action="affiliate-link" data-id="${esc(p.id)}">Obter link de indicação</button>`:''}<button class="button" data-action="buy" data-id="${esc(p.id)}" ${!p.stock?'disabled':''}>${p.saleMode==='manual'?'Solicitar atendimento':'Escolher pagamento'}</button></div>`);}
+function productDetail(p){dialog(p.title,`${productPhotos(p).length?`<div class="product-gallery">${productPhotos(p).map((url,index)=>`<img class="detail-image" src="${esc(url)}" alt="Foto ${index+1} de ${esc(p.title)}" loading="lazy">`).join('')}</div>`:''}<p class="gap-top">${esc(p.category)} · ${p.saleMode==='manual'?'Negociação assistida':'Pagamento online'}</p><div class="product-price">${money(p.priceCents)}</div><div class="description">${esc(p.description)}</div><p class="gap-top">Comissão de indicação: ${pct(p.affiliateBp)}. Disponibilidade: ${stockLabel(p)}.</p><div class="dialog-actions">${state.cfg.affiliatesEnabled&&p.affiliateBp>0?`<button class="button secondary" data-action="affiliate-link" data-id="${esc(p.id)}">Obter link de indicação</button>`:''}<button class="button" data-action="buy" data-id="${esc(p.id)}" ${!p.stock?'disabled':''}>${p.saleMode==='manual'?'Solicitar atendimento':'Escolher pagamento'}</button></div>`);}
 async function dashboard(){
   const [orders,products,users]=await Promise.all([collection('/admin/orders'),collection('/admin/products'),owner()?collection('/admin/users'):Promise.resolve([])]);state.data.orders=orders;
   const paid=orders.filter(o=>o.kind!=='promotion'&&['paid','partially_refunded'].includes(o.paymentStatus));const fee=paid.reduce((s,o)=>s+(o.recognizedFeeCents||0),0);
@@ -241,6 +242,17 @@ async function inviteSummary(){
 }
 const selectedPhotos = new WeakMap();
 const formatPrice = new Intl.NumberFormat('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+function productStockField(category,stock){
+  const optional=stockIsOptional(category,ruleFor(state.cfg,category).schema);
+  return field(optional?'Quantidade (opcional)':'Unidades disponíveis','stock',stock??(optional?'':1),'number',`min="0" max="1000000" step="1" ${optional?'placeholder="Um anúncio"':'required'}`)+`<small data-stock-help ${optional?'':'hidden'}>Um carro ou imóvel por anúncio, por padrão. Deixe vazio para manter a disponibilidade atual na edição.</small>`;
+}
+function syncStockField(form){
+  const input=form.elements.stock, optional=stockIsOptional(val(form,'category'),ruleFor(state.cfg,val(form,'category')).schema);
+  input.required=!optional;
+  input.placeholder=optional?'Um anúncio':'';
+  input.closest('label').querySelector('span').textContent=optional?'Quantidade (opcional)':'Unidades disponíveis';
+  form.querySelector('[data-stock-help]').hidden=!optional;
+}
 function productForm(p={}){
   const photos=productPhotos(p);
   dialog(p.id?'Editar produto':'Cadastrar produto',`<form data-form="product" data-id="${esc(p.id||'')}">
@@ -249,7 +261,7 @@ function productForm(p={}){
       ${select('Categoria','category',state.cfg.categories,p.category||state.cfg.categories[0])}
       ${field('Preço em R$','price',p.priceCents?formatPrice.format(p.priceCents/100):'','text','required inputmode="decimal" placeholder="0,00"')}
       ${select('Como acontece a venda','saleMode',[['online','Pagamento online'],['manual','Negociação assistida']],p.saleMode||'online')}
-      ${field('Unidades disponíveis','stock',p.stock??1,'number','required min="0" max="1000000"')}
+      <div>${productStockField(p.category||state.cfg.categories[0],p.stock)}</div>
       <div class="wide listing-step" id="product-specs">${specInputs(p.category||state.cfg.categories[0],state.cfg,p.specifications)}</div>
       <div class="wide">${area('Descrição do produto','description',p.description,'required minlength="10" maxlength="6000"')}</div>
       <div class="wide">
@@ -747,7 +759,7 @@ document.addEventListener('submit',async event=>{
       if(url)images.push(url);
       await api('/products'+(id?'/'+id:''),{method:id?'PUT':'POST',body:{
         title:val(f,'title'),description:val(f,'description'),category:val(f,'category'),priceCents:cents(val(f,'price').replace(/\./g,'').replace(/,$/,'')),
-        affiliateRequested:f.elements.affiliateRequested.checked,teamRequested:checked(f,'teamRequested'),specifications:readSpecs(f),saleMode:val(f,'saleMode'),stock:Number(val(f,'stock')),images,listingUrl:val(f,'listingUrl')
+        affiliateRequested:f.elements.affiliateRequested.checked,teamRequested:checked(f,'teamRequested'),specifications:readSpecs(f),saleMode:val(f,'saleMode'),...(val(f,'stock').trim()!==''?{stock:Number(val(f,'stock'))}:{}),images,listingUrl:val(f,'listingUrl')
       }});
     }
     else if(type==='buy'){
@@ -845,7 +857,7 @@ async function boot(){
     if(sharedProduct&&['','#explorar'].includes(location.hash)&&/^[\w-]{1,128}$/.test(sharedProduct)){
       history.replaceState(history.state,'',`#${productRoute(sharedProduct)}`);
     }
-    const result=await api('/bootstrap',{anonymous:true});state.configured=result.configured;state.cfg=result.settings;state.commerce=result.commerce||{};state.version=result.version||'0.3.2';
+    const result=await api('/bootstrap',{anonymous:true});state.configured=result.configured;state.cfg=result.settings;state.commerce=result.commerce||{};state.version=result.version||'0.3.3';
     if(state.configured){state.auth=getAuth(initializeApp(result.firebase));state.auth.languageCode='pt-BR';onAuthStateChanged(state.auth,async user=>{
       try{if(user){await loadMe();if(state.user.isAdmin&&!sessionStorage.getItem('sam.mode'))state.mode='admin';modal.close();if(state.signingUp&&!state.user.completed)location.hash='perfil';else if(admin()&&(adminApp()||(!location.hash||location.hash==='#explorar')))location.hash='central';state.signingUp=false;await route();await poll();const returned=state.pendingNativeOrder||new URLSearchParams(location.search).get('order');if(returned&&!state.openedReturnOrder){state.openedReturnOrder=true;state.pendingNativeOrder='';await orderDialog(returned);}if(isNative())window.SamNative.webReady();}
         else{state.user=null;state.mode='user';state.notifications=[];state.notificationInitialized=false;await route();if(isNative())window.SamNative.webReady();}}
@@ -858,7 +870,7 @@ boot();
 
 const tracked=new Map();
 function track(type,productId=''){if(!state.cfg.analyticsEnabled||!state.user?.analyticsConsent)return;const k=type+':'+productId+':'+filters.category,t=Date.now();if(t-(tracked.get(k)||0)<30000)return;tracked.set(k,t);api('/analytics',{method:'POST',body:{type,productId,category:filters.category}}).catch(()=>{});}
-document.addEventListener('change',e=>{const f=e.target.closest('form');if(f?.dataset.form==='product'&&e.target.name==='category'){f.querySelector('#product-specs').innerHTML=specInputs(val(f,'category'),state.cfg);}if(f?.dataset.form==='product'||f?.id==='quote-form')refreshQuote(f);});
+document.addEventListener('change',e=>{const f=e.target.closest('form');if(f?.dataset.form==='product'&&e.target.name==='category'){f.querySelector('#product-specs').innerHTML=specInputs(val(f,'category'),state.cfg);syncStockField(f);}if(f?.dataset.form==='product'||f?.id==='quote-form')refreshQuote(f);});
 document.addEventListener('input',e=>{const f=e.target.closest('form');if((f?.dataset.form==='product'||f?.id==='quote-form')&&['price','minimum'].includes(e.target.name))refreshQuote(f);});
 function refreshQuote(f){const node=f.querySelector('[data-price-advice]');if(!node)return;try{node.innerHTML=quoteHtml(state.cfg,val(f,'category'),cents(val(f,'price')||'0'),cents(val(f,'minimum')||'0'));}catch{node.textContent='Confira o valor informado.';}}
 modal.addEventListener('close',()=>{if(!modal.open)modal.innerHTML='';});

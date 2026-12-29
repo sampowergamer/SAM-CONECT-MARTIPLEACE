@@ -1,3 +1,4 @@
+import {optionalListingStock} from '../shared/inventory.mjs';
 import {MarketOps,rulesFor,specificationInput,referralRate,hydrateProfile,structuredProfile} from './market-operations.mjs';
 import {AppError,assert,now,id,hash,key,text,integer,image,https,defaults,settingsInput,profileInput,productInput,splitMoney,requireOwner,requireAdmin,operate,ready,seal,unseal,validWebhook,paymentTransition,providerRegistry,challenge,readProviderEvent} from './domain.mjs';
 import {MercadoPago} from './mercadopago.mjs';
@@ -42,7 +43,7 @@ export class Service {
     await this.store.transaction(async tx=>{const r=await tx.get('rates',rid);assert((r?.count||0)<maximum,429,'RATE_LIMIT','Muitas tentativas. Aguarde um pouco e tente novamente.');tx.set('rates',rid,{count:(r?.count||0)+1,expiresAt:Date.now()+windowMs*2});});
   }
   owner(user,recent=false){requireOwner(user);if(recent)assert(Date.now()/1000-user.authTime<900,401,'REAUTHENTICATE','Entre novamente na conta para alterar credenciais.');}
-  publicProduct(p){const {sellerId,title,description,category,priceCents,affiliateBp,teamBp,teamRequested,specifications,image,images,saleMode,stock,status,listingUrl,createdAt,updatedAt}=p;return {id:p.id,sellerId,title,description,category,priceCents,affiliateBp,teamBp,teamRequested,specifications,image,images,saleMode,stock,status,listingUrl,createdAt,updatedAt};}
+  publicProduct(p){const {sellerId,title,description,category,priceCents,affiliateBp,teamBp,teamRequested,specifications,image,images,saleMode,stock,status,listingUrl,createdAt,updatedAt}=p;return {id:p.id,sellerId,title,description,category,priceCents,affiliateBp,teamBp,teamRequested,specifications,image,images,saleMode,stock,stockOptional:optionalListingStock(p),status,listingUrl,createdAt,updatedAt};}
   async saveSettings(user,body){
     this.owner(user);const result=await this.store.transaction(async tx=>{
       const old={...defaults,...await tx.get('settings','public')};assert(body.expectedRevision===old.revision,409,'CONFIG_CHANGED','As configurações mudaram. Atualize a página e tente novamente.');
@@ -109,7 +110,7 @@ export class Service {
         : data.affiliateRequested;
       const affiliateBp=affiliateRequested ? old?.affiliateBp||0 : 0;
       const teamRequested=body.teamRequested===undefined?old?.teamRequested===true:body.teamRequested===true;const teamBp=teamRequested?old?.teamBp||0:0;splitMoney(data.priceCents,cfg.platformFeeBp,affiliateBp);splitMoney(data.priceCents,cfg.platformFeeBp,teamBp);
-      const result={...old,...data,affiliateRequested,affiliateBp,teamRequested,teamBp,sellerId:old?.sellerId||user.uid,status:user.isAdmin?(old?.status||'published'):'pending',createdAt:old?.createdAt||now(),updatedAt:now()};tx.set('products',pid,result);this.audit(tx,user,'product.saved',pid);
+      const result={...old,...data,stock:data.stock??old?.stock??1,affiliateRequested,affiliateBp,teamRequested,teamBp,sellerId:old?.sellerId||user.uid,status:user.isAdmin?(old?.status||'published'):'pending',createdAt:old?.createdAt||now(),updatedAt:now()};tx.set('products',pid,result);this.audit(tx,user,'product.saved',pid);
       this.notice(tx,id(),'Produto atualizado',data.title,['admin',user.uid]);});return {id:pid};
   }
   orderKey(user,idem,namespace=''){

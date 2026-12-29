@@ -1,3 +1,4 @@
+import {optionalListingStock} from '../shared/inventory.mjs';
 import {badge,button,check,date,decimal,empty,esc,field,icon,money,select,title} from './ui.js';
 
 export const creditBalance=order=>order.paymentStatus==='paid'&&order.liveMode ? Math.max(0,order.plan.slots-order.creditsUsed) : 0;
@@ -32,7 +33,7 @@ export function checkoutReview({item,options,kind,user,brand}){
       <section class="panel checkout-summary" aria-label="Resumo do pedido">
         <h2>Resumo</h2>
         <div class="checkout-line"><span>${esc(item.title)}</span><strong>${money(amount)}</strong></div>
-        ${product?'<small>1 unidade</small>':`<small>Até ${slotCount(item.slots)} em destaque por ${duration(item.days)} cada, a partir da ativação no ADM.</small>`}
+        ${product?(optionalListingStock(item)&&!(item.stock>1)?'':'<small>1 unidade</small>'):`<small>Até ${slotCount(item.slots)} em destaque por ${duration(item.days)} cada, a partir da ativação no ADM.</small>`}
         <div class="checkout-total"><span>Total em reais</span><strong>${money(amount)}</strong></div>
       </section>
       <section class="panel checkout-methods" aria-labelledby="checkout-methods-title">

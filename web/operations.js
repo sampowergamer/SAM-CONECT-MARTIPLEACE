@@ -1,9 +1,10 @@
+import {defaultCategorySchema} from '../shared/inventory.mjs';
 import {esc,money,pct,date,decimal,cents,field,select,area,check,button,title,badge} from './ui.js';
 
 const models=[['general','Produto geral'],['vehicle','Veículo'],['realEstate','Imóvel'],['electronics','Eletrônico'],['service','Serviço']];
 const conditions=[['new','Novo'],['used','Usado'],['refurbished','Recondicionado'],['not_applicable','Não se aplica']];
 export const teamLabel=s=>({active:'Equipe aprovada',requested:'Aguardando aprovação',paused:'Pausado',rejected:'Não aprovado',none:'Fora da equipe'})[s]||'Fora da equipe';
-export function ruleFor(cfg,category){return cfg.categoryRules?.find(r=>r.category===category)||{category,affiliateBp:0,teamBp:0,maxAffiliateCents:0,maxTeamCents:0,schema:/ve[ií]cul|carro|moto/i.test(category)?'vehicle':/im[oó]ve/i.test(category)?'realEstate':/tecnologia|eletr[oô]nic/i.test(category)?'electronics':/servi[cç]/i.test(category)?'service':'general'};}
+export function ruleFor(cfg,category){return cfg.categoryRules?.find(r=>r.category===category)||{category,affiliateBp:0,teamBp:0,maxAffiliateCents:0,maxTeamCents:0,schema:defaultCategorySchema(category)};}
 export function specInputs(category,cfg,data={}){
  const schema=ruleFor(cfg,category).schema,s=data.schema===schema?data:{},f=(label,key,type='text',extra='')=>field(label,'spec_'+key,s[key]??'',type,extra);
  return '<h3>Especificações</h3><p class="footer-note">Ajude o comprador a comparar. Preencha apenas informações verdadeiras.</p><div class="form-grid">'

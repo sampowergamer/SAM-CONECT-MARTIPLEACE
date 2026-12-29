@@ -1,8 +1,9 @@
+import {defaultCategorySchema} from '../shared/inventory.mjs';
 import {assert,integer,key,text,hash,id,now,ready,seal,unseal,splitMoney} from './domain.mjs';
 
 const schemas=new Set(['general','vehicle','realEstate','electronics','service']);
 const clean=(v,max=120)=>text(v??'',0,max);
-const defaultRules=category=>({category,affiliateBp:0,teamBp:0,maxAffiliateCents:0,maxTeamCents:0,schema:/ve[ií]cul|carro|moto/i.test(category)?'vehicle':/im[oó]ve/i.test(category)?'realEstate':/tecnologia|eletr[oô]nic/i.test(category)?'electronics':/servi[cç]/i.test(category)?'service':'general'});
+const defaultRules=category=>({category,affiliateBp:0,teamBp:0,maxAffiliateCents:0,maxTeamCents:0,schema:defaultCategorySchema(category)});
 export function rulesFor(settings,category){return settings.categoryRules?.find(r=>r.category===category)||defaultRules(category);}
 export function suggestedRates(settings,category,priceCents,minSellerCents=0){
  const rule=rulesFor(settings,category),fee=settings.platformFeeBp||0;
